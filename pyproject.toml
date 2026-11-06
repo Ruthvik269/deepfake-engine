@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deepfake-engine"
+version = "0.1.0"
+description = "Multi-cue deepfake detection engine (rPPG + behavioral + A/V + artifact cues)"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "pandas", "opencv-python", "mediapipe", "scikit-learn", "tqdm"]
+
+[tool.setuptools.packages.find]
+include = ["engine*"]

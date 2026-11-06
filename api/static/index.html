@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-cue deepfake detection</title>
+<style>
+:root{--bg:#f4f7fa;--card:#fff;--ink:#0b1f33;--muted:#5c7c99;--line:#d5e1e8;--teal:#0fa3b1;--red:#d63c47;--green:#2e8b6e;--amber:#c98a0b}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1722;--card:#12293b;--ink:#e8f0f6;--muted:#9fb3c4;--line:#24435a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Segoe UI,Arial,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 48px}h1{font-size:1.5rem;margin:0 0 4px}.sub{color:var(--muted);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+.drop{border:2px dashed var(--line);text-align:center;padding:28px;border-radius:12px;cursor:pointer}.drop.over{border-color:var(--teal)}
+button{background:var(--teal);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:1rem;cursor:pointer}button:disabled{opacity:.5}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.big{font-size:1.6rem;font-weight:700}.tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:.85rem;border:1px solid var(--line)}
+.bar{height:14px;background:var(--line);border-radius:7px;position:relative;margin:8px 0}.bar>i{position:absolute;left:0;top:0;bottom:0;border-radius:7px}.bar>b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+.warn{border-left:4px solid var(--amber);padding:6px 12px;margin:8px 0;background:rgba(201,138,11,.1);border-radius:4px}
+table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600}
+canvas{width:100%;height:90px}.small{color:var(--muted);font-size:.88rem}.hidden{display:none}
+</style></head><body><main>
+<h1>Multi-cue deepfake detection</h1>
+<p class="sub">Research prototype. Upload a short video with a visible face.</p>
+<div class="card"><div id="drop" class="drop">Drop a video here or click to choose<br><span class="small">mp4, avi, mov, mkv, webm</span><input id="file" type="file" accept="video/*" class="hidden"></div>
+<div class="row" style="margin-top:12px"><label><input id="pulse" type="checkbox" checked> also analyse the pulse (slower)</label><button id="go" disabled>Analyse</button><span id="fname" class="small"></span></div></div>
+<div id="busy" class="card hidden">Analysing... this can take a minute.</div>
+<div id="out" class="hidden">
+ <div class="card"><div class="row"><span id="verdict" class="big"></span><span id="rel" class="tag"></span></div>
+  <div id="reading" style="margin:8px 0"></div>
+  <div class="bar"><i id="scorebar"></i><b id="thr"></b></div><div class="small" id="scoretxt"></div><div id="warns"></div></div>
+ <div class="card"><b>Per-frame model scores</b><canvas id="frames"></canvas><div class="small" id="framecap">One bar per sampled face crop.</div></div>
+ <div class="card"><b>Evidence by cue</b><table id="cues"></table></div>
+ <div class="card"><b>Pulse signal</b><canvas id="wave"></canvas><div class="small" id="pulsetxt"></div></div>
+ <div class="card"><b>Video quality</b><table id="qual"></table></div>
+ <div class="card small" id="disc"></div></div>
+<script>
+const $=id=>document.getElementById(id);let file=null;
+const drop=$('drop'),inp=$('file');
+drop.onclick=()=>inp.click();inp.onchange=()=>pick(inp.files[0]);
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');pick(e.dataTransfer.files[0])};
+function pick(f){if(!f)return;file=f;$('fname').textContent=f.name;$('go').disabled=false}
+$('go').onclick=async()=>{
+ $('out').classList.add('hidden');$('busy').classList.remove('hidden');$('go').disabled=true;
+ const fd=new FormData();fd.append('file',file);
+ try{const r=await fetch('/analyze?pulse='+$('pulse').checked,{method:'POST',body:fd});
+  const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);show(j)}
+ catch(e){alert('Error: '+e.message)}
+ $('busy').classList.add('hidden');$('go').disabled=false};
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function show(r){
+ $('out').classList.remove('hidden');
+ const ok=r.status==='ok';
+ const bn={high:'High score',uncertain:'Middle score',low:'Low score'};
+ if(ok&&r.band){$('verdict').textContent=bn[r.band.name];
+  $('verdict').style.color=r.band.name==='high'?css('--red'):r.band.name==='low'?css('--green'):css('--amber');
+  $('reading').textContent=r.band.reading+' (At the default threshold the decision would be: '+r.verdict+'.)'}
+ else{$('verdict').textContent=ok?r.verdict:'No verdict';
+  $('verdict').style.color=!ok?css('--muted'):r.verdict==='likely manipulated'?css('--red'):css('--green');
+  $('reading').textContent=''}
+ $('rel').textContent='video quality: '+r.reliability.level;
+ const w=$('warns');w.innerHTML='';(r.warnings||[]).forEach(t=>{const d=document.createElement('div');d.className='warn';d.textContent=t;w.appendChild(d)});
+ (r.reliability.reasons||[]).forEach(t=>{const d=document.createElement('div');d.className='small';d.textContent='• '+t;w.appendChild(d)});
+ if(ok){const s=r.score;$('scorebar').style.width=(s*100)+'%';$('scorebar').style.background=s>=r.threshold?css('--red'):css('--green');$('thr').style.left=(r.threshold*100)+'%';
+  $('scoretxt').textContent=`score ${s.toFixed(2)} (verdict threshold ${r.threshold.toFixed(2)}; the score is a ranking aid, not a probability for this video)`;
+  if(r.band&&r.cues.cnn.per_frame_calibrated){bars2($('frames'),r.cues.cnn.per_frame_calibrated,r.band.edges.low,r.band.edges.high);
+   $('framecap').textContent='One bar per sampled face crop, on the same calibrated scale as the score above. Dashed lines are the band edges: below the lower line is the low band, above the upper line is the high band.'}
+  else{bars($('frames'),r.cues.cnn.per_frame);$('framecap').textContent='One bar per sampled face crop; the line is the raw 0.5 mark.'}
+  const rows=[['Fine-tuned CNN','used in verdict','raw score '+r.cues.cnn.raw_score.toFixed(2)],
+   ['Frequency','evidence only',r.cues.frequency.score.toFixed(2)+' - '+r.cues.frequency.note]];
+  if(r.cues.pulse){const p=r.cues.pulse;rows.push(['Pulse','evidence only',(p.snr_db!=null?'SNR '+p.snr_db.toFixed(1)+' dB; ':'')+p.note+(p.heart_rate_bpm?'; about '+Math.round(p.heart_rate_bpm)+' bpm':'')]);line($('wave'),p.waveform||[]);$('pulsetxt').textContent=p.note}
+  else{line($('wave'),[]);$('pulsetxt').textContent='pulse analysis was switched off'}
+  $('cues').innerHTML='<tr><th>Cue</th><th>Role</th><th>Result</th></tr>'+rows.map(x=>'<tr>'+x.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('');
+  const q=r.quality,f=q.features;$('qual').innerHTML='<tr><th>Measure</th><th>Value</th></tr>'+
+   [['Detected quality level',q.detected_level+'-like (confidence '+q.level_confidence.toFixed(2)+')'],['Sharpness',fmt(f.q_sharpness)],['Block artefacts',fmt(f.q_blockiness)],['Face size (px)',fmt(f.q_crop_px)],['Bitrate (kbps)',fmt(f.q_bitrate_kbps)],['Resolution (height)',fmt(f.q_height)]].map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')}
+ else{bars($('frames'),[]);line($('wave'),[]);$('cues').innerHTML='';$('qual').innerHTML='';$('scoretxt').textContent='';$('scorebar').style.width='0'}
+ $('disc').textContent=r.disclaimer}
+const fmt=v=>v==null?'n/a':(+v).toFixed(2);
+function setup(c){const d=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.scale(d,d);x.clearRect(0,0,w,h);return[x,w,h]}
+function bars(c,v){const[x,w,h]=setup(c);if(!v.length)return;const bw=w/v.length;
+ v.forEach((p,i)=>{x.fillStyle=p>=0.5?css('--red'):css('--teal');x.fillRect(i*bw+2,h-p*h,bw-4,p*h)});x.strokeStyle=css('--muted');x.beginPath();x.moveTo(0,h/2);x.lineTo(w,h/2);x.stroke()}
+function bars2(c,v,lo,hi){const[x,w,h]=setup(c);if(!v.length)return;const bw=w/v.length;
+ v.forEach((p,i)=>{x.fillStyle=p>=hi?css('--red'):p<lo?css('--teal'):css('--amber');x.fillRect(i*bw+2,h-p*h,bw-4,p*h)});
+ x.strokeStyle=css('--muted');x.setLineDash([4,3]);[lo,hi].forEach(e=>{x.beginPath();x.moveTo(0,h-e*h);x.lineTo(w,h-e*h);x.stroke()});x.setLineDash([])}
+function line(c,v){const[x,w,h]=setup(c);if(!v.length){x.fillStyle=css('--muted');x.fillText('no waveform',8,20);return}
+ x.strokeStyle=css('--teal');x.lineWidth=2;x.beginPath();v.forEach((p,i)=>{const X=i/(v.length-1)*w,Y=h/2-p*h*0.45;i?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke()}
+</script></main></body></html>

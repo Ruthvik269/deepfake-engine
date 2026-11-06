@@ -1,0 +1,12 @@
+numpy
+scipy
+pandas
+opencv-python
+mediapipe
+scikit-learn
+tqdm
+pytest
+fastapi
+uvicorn
+python-multipart
+httpx
