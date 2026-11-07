@@ -58,3 +58,16 @@ def summarize(df: pd.DataFrame) -> pd.DataFrame:
         agg.update({f"{c}|mean": (c, "mean"), f"{c}|min": (c, "min"), f"{c}|max": (c, "max")})
     out = df.groupby(["variant", "fraction"], sort=False).agg(**agg).reset_index().rename(columns={"seed": "seeds"})
     return out
+
+
+def score_sets(model, dev, data: dict, predict_fn, n_boot: int = 200, fprs=(0.05, 0.10, 0.20)) -> pd.DataFrame:
+    """Score one trained model on several sets (name -> (crops, meta)): video-level AUC with a person-group bootstrap interval and the share of
+    fakes caught at fixed false-alarm rates. Nothing here is used to choose anything."""
+    rows = []
+    for name, (X, meta) in data.items():
+        vt = video_table(meta, predict_fn(model, X, dev))
+        auc, lo, hi = group_bootstrap_auc(vt.label.values, vt.p.values, vt.group.values, n_boot)
+        tp = tpr_at_fpr(vt.label.values, vt.p.values, fprs)
+        rows.append({"set": name, "real": int((vt.label == 0).sum()), "fake": int((vt.label == 1).sum()), "auc": auc, "ci_low": lo, "ci_high": hi,
+                     **{f"caught_at_{int(x * 100)}pct": tp[x] for x in fprs}})
+    return pd.DataFrame(rows)

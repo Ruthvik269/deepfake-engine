@@ -12,8 +12,4 @@ update-*/
 update-*.zip
 models/bundle/*.pt
 models/*.task
-models/bundle/
-.claude/
-images.jpeg
-roi_check.png
-download-FaceForensics.py
+samples/

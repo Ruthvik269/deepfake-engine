@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Bash(python scripts/evaluate_external.py --name dfd_fallback3 --real data/DFD/original_sequences --fake data/DFD/manipulated_sequences)",
+      "Bash(pip list *)",
+      "Bash(pip install *)",
+      "Bash(curl -o models/haarcascade_frontalface_default.xml https://raw.githubusercontent.com/opencv/opencv/master/data/haarcascades/haarcascade_frontalface_default.xml)",
+      "Bash(export PYTHONPATH=.)",
+      "Bash(pytest -q)",
+      "Bash(python -m pytest -q)",
+      "Bash(python scripts/analyze_video.py data/clip.mp4 --no-pulse)",
+      "Bash([ -f \"$read_file\" ])",
+      "Bash(uvicorn api.app:app --port 8000 --reload)"
+    ]
+  }
+}

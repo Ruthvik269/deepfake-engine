@@ -1,15 +1,17 @@
-"""Web demo.  uvicorn api.app:app --port 8000   then open http://127.0.0.1:8000
-Environment: BUNDLE_DIR (default models/bundle), MAX_MB (default 200)."""
+"""Web demo.  uvicorn api.app:app --port 8000   then open http://127.0.0.1:8000   (or run scripts\\run_demo.ps1)
+Environment: BUNDLE_DIR (default models/bundle), SAMPLES_DIR (default samples), MAX_MB (default 200), DEMO_WARMUP=1 loads the models at start-up.
+Everything runs on this computer; nothing is downloaded or sent anywhere."""
 import os
-import shutil
 import tempfile
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-ALLOWED = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
-app = FastAPI(title="Multi-cue deepfake detection demo")
+from engine.demo_support import ALLOWED, list_samples, load_reference, preview_for, sample_path
+
 _engine = None
 
 
@@ -21,6 +23,20 @@ def get_engine():
     return _engine
 
 
+@asynccontextmanager
+async def lifespan(_app):
+    if os.environ.get("DEMO_WARMUP") == "1":                   # load the models in the background so the first analysis is not slow
+        threading.Thread(target=get_engine, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Multi-cue deepfake detection demo", lifespan=lifespan)
+
+
+def samples_dir() -> str:
+    return os.environ.get("SAMPLES_DIR", "samples")
+
+
 @app.get("/")
 def index():
     return FileResponse(Path(__file__).parent / "static" / "index.html")
@@ -29,6 +45,42 @@ def index():
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/api/reference")
+def reference():
+    return load_reference(os.environ.get("BUNDLE_DIR", "models/bundle"))
+
+
+@app.get("/api/samples")
+def samples():
+    return {"samples": list_samples(samples_dir())}
+
+
+def _sample_or_error(name: str) -> Path:
+    try:
+        return sample_path(samples_dir(), name)
+    except ValueError:
+        raise HTTPException(400, "not a valid sample name")
+    except FileNotFoundError:
+        raise HTTPException(404, f"sample {name!r} not found")
+
+
+@app.get("/sample/{name}")
+def sample_file(name: str):
+    f = preview_for(_sample_or_error(name))
+    return FileResponse(f, media_type="video/webm" if f.suffix.lower() == ".webm" else "video/mp4")
+
+
+@app.post("/analyze_sample")
+def analyze_sample(name: str, pulse: bool = False, engine=Depends(get_engine)):
+    path = _sample_or_error(name)
+    try:
+        result = engine.analyze(str(path), with_pulse=pulse)
+    except IOError as e:
+        raise HTTPException(422, f"could not read this video: {e}")
+    result["sample"] = next((x for x in list_samples(samples_dir()) if x["name"] == name), None)
+    return result
 
 
 @app.post("/analyze")
