@@ -73,10 +73,10 @@ def sample_file(name: str):
 
 
 @app.post("/analyze_sample")
-def analyze_sample(name: str, pulse: bool = False, engine=Depends(get_engine)):
+def analyze_sample(name: str, pulse: bool = False, explain: bool = False, engine=Depends(get_engine)):
     path = _sample_or_error(name)
     try:
-        result = engine.analyze(str(path), with_pulse=pulse)
+        result = engine.analyze(str(path), with_pulse=pulse, explain=explain)
     except IOError as e:
         raise HTTPException(422, f"could not read this video: {e}")
     result["sample"] = next((x for x in list_samples(samples_dir()) if x["name"] == name), None)
@@ -84,7 +84,7 @@ def analyze_sample(name: str, pulse: bool = False, engine=Depends(get_engine)):
 
 
 @app.post("/analyze")
-def analyze(file: UploadFile = File(...), pulse: bool = True, engine=Depends(get_engine)):
+def analyze(file: UploadFile = File(...), pulse: bool = True, explain: bool = False, engine=Depends(get_engine)):
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED:
         raise HTTPException(400, f"unsupported file type {suffix!r}; use one of {sorted(ALLOWED)}")
@@ -99,7 +99,7 @@ def analyze(file: UploadFile = File(...), pulse: bool = True, engine=Depends(get
             tmp.write(chunk)
         tmp.close()
         try:
-            return engine.analyze(tmp.name, with_pulse=pulse)
+            return engine.analyze(tmp.name, with_pulse=pulse, explain=explain)
         except IOError as e:
             raise HTTPException(422, f"could not read this video: {e}")
     finally:

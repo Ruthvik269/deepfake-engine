@@ -26,6 +26,7 @@ canvas{width:100%;height:90px}.small{color:var(--muted);font-size:.88rem}.hidden
   <div id="reading" style="margin:8px 0"></div><div id="known" class="small hidden" style="margin:6px 0"></div>
   <div class="bar"><i id="scorebar"></i><b id="thr"></b></div><div class="small" id="scoretxt"></div><div id="warns"></div></div>
  <div class="card"><b>Per-frame model scores</b><canvas id="frames"></canvas><div class="small" id="framecap">One bar per sampled face crop.</div></div>
+ <div id="explaincard" class="card hidden"><b>Where the model looked</b><div id="heat" class="row" style="margin:10px 0;align-items:flex-start"></div><div class="small" id="heatnote"></div></div>
  <div class="card"><b>Evidence by cue</b><table id="cues"></table></div>
  <div class="card"><b>Pulse signal</b><canvas id="wave"></canvas><div class="small" id="pulsetxt"></div></div>
  <div class="card"><b>Video quality</b><table id="qual"></table></div>
@@ -41,7 +42,7 @@ function pick(f){if(!f)return;file=f;$('fname').textContent=f.name;$('go').disab
 $('go').onclick=async()=>{
  $('out').classList.add('hidden');$('known').classList.add('hidden');$('preview').classList.add('hidden');$('prevnote').classList.add('hidden');$('busy').classList.remove('hidden');$('go').disabled=true;
  const fd=new FormData();fd.append('file',file);
- try{const r=await fetch('/analyze?pulse='+$('pulse').checked,{method:'POST',body:fd});
+ try{const r=await fetch('/analyze?explain=true&pulse='+$('pulse').checked,{method:'POST',body:fd});
   const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);show(j)}
  catch(e){alert('Error: '+e.message)}
  $('busy').classList.add('hidden');$('go').disabled=false};
@@ -75,13 +76,22 @@ function show(r){
   const q=r.quality,f=q.features;$('qual').innerHTML='<tr><th>Measure</th><th>Value</th></tr>'+
    [['Detected quality level',q.detected_level+'-like (confidence '+q.level_confidence.toFixed(2)+')'],['Sharpness',fmt(f.q_sharpness)],['Block artefacts',fmt(f.q_blockiness)],['Face size (px)',fmt(f.q_crop_px)],['Bitrate (kbps)',fmt(f.q_bitrate_kbps)],['Resolution (height)',fmt(f.q_height)]].map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')}
  else{bars($('frames'),[]);line($('wave'),[]);$('cues').innerHTML='';$('qual').innerHTML='';$('scoretxt').textContent='';$('scorebar').style.width='0'}
+ const ex=r.explanation,hc=$('heat');hc.innerHTML='';
+ if(ok&&ex&&ex.images&&ex.images.length){$('explaincard').classList.remove('hidden');$('heatnote').textContent=ex.note;
+  ex.images.forEach(im=>{const f=document.createElement('figure');f.style.cssText='margin:0;flex:1;min-width:150px;max-width:240px';
+   const g=document.createElement('img');g.src=im.overlay;g.alt='heatmap of face crop '+(im.frame+1);g.style.cssText='width:100%;border-radius:8px;display:block';
+   g.onmouseenter=()=>{g.src=im.crop};g.onmouseleave=()=>{g.src=im.overlay};
+   const c=document.createElement('figcaption');c.className='small';c.textContent='crop '+(im.frame+1)+' of '+r.frames.face_found+', score '+im.score.toFixed(2);
+   f.appendChild(g);f.appendChild(c);hc.appendChild(f)})}
+ else if(ok&&ex&&ex.skipped){$('explaincard').classList.remove('hidden');$('heatnote').textContent=ex.note}
+ else $('explaincard').classList.add('hidden');
  $('disc').textContent=r.disclaimer;$('out').scrollIntoView({behavior:'smooth',block:'start'})}
 const fmt=v=>v==null?'n/a':(+v).toFixed(2);
 async function loadSamples(){try{const j=await(await fetch('/api/samples')).json();if(!j.samples.length)return;$('samplecard').classList.remove('hidden');
  j.samples.forEach(s=>{const b=document.createElement('button');b.textContent=s.title||s.name;b.onclick=()=>runSample(s);$('samples').appendChild(b)})}catch(e){}}
 async function runSample(s){$('out').classList.add('hidden');$('known').classList.add('hidden');$('prevnote').classList.add('hidden');const v=$('preview');v.onerror=()=>{v.classList.add('hidden');$('prevnote').classList.remove('hidden');if(!$('out').classList.contains('hidden'))$('out').scrollIntoView({block:'start'})};v.src='/sample/'+encodeURIComponent(s.name);v.classList.remove('hidden');
  $('busy').classList.remove('hidden');
- try{const r=await fetch('/analyze_sample?name='+encodeURIComponent(s.name)+'&pulse='+$('pulse').checked,{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);show(j);
+ try{const r=await fetch('/analyze_sample?explain=true&name='+encodeURIComponent(s.name)+'&pulse='+$('pulse').checked,{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);show(j);
   if(j.sample&&j.sample.label&&j.sample.label!=='unknown'){const k=$('known');k.textContent='Known label from the dataset: '+j.sample.label+(j.sample.note?'. '+j.sample.note:'');k.classList.remove('hidden')}}
  catch(e){alert('Error: '+e.message)}
  $('busy').classList.add('hidden')}

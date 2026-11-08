@@ -12,6 +12,7 @@
 2. **09 own clip.** A real clip: low score. "Try anything: drop a video here."
 3. **07 then 08, FaceForensics++.** A real video scores low, a fake scores high. This is the kind of video it was trained on.
 4. **02 Celeb-DF fake, caught.** High score, but it warns the video "looks unlike the training videos". "It knows when it is on unfamiliar ground."
+   Scroll to **Where the model looked**: "These heatmaps show which regions drove the score. They show where the model found its evidence, not where the face was edited." Hover over one to show the plain crop.
 5. **03 Celeb-DF fake, uncertain.** Middle score. "A fake it cannot decide about. It says so instead of guessing."
 6. **04 real video, readings disagree.** The raw score is high, but its two readings of the video quality disagree, so the headline is Middle score. "It refuses to call a real video fake on shaky ground."
 7. **10 tiny clip.** Small, low-quality: reduced reliability. **06 no face:** it gives no verdict.
@@ -26,6 +27,7 @@ Timing: most clips take about a second. DeepFakeDetection clips take 5 to 6 seco
 - **Why so many Middle scores on Celeb-DF?** Real and fake videos overlap there: 65% of real and 53% of fake videos land in the middle band. The system does not pretend to separate them.
 - **What did you try to improve it?** More training data (helped on two datasets, not Celeb-DF), blurred training copies (worse), combining cues and picking models by quality (no gain), frozen general-purpose features (0.60 to 0.68 on Celeb-DF), training on self-made blended fakes (about 0.69).
 - **What does "unfamiliar" mean?** The technical quality (compression, resolution, face size) differs from the training videos. It does not judge content, pose or lighting.
+- **Does the heatmap show where the fake is?** No. It shows which regions pushed the model's score up (Grad-CAM). In our tests the model looks mostly at the mouth and nose, in real and fake videos alike, because that is where face swapping changes the most. For low-score results the page shows no heatmap at all, since any map would still light up somewhere and could be misread.
 - **Is it proof?** No. It is an indicator, trained on FaceForensics++ only and untested on newer generators.
 - **Does it need internet or the cloud?** No. Everything runs on this laptop.
 

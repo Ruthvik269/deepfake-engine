@@ -13,7 +13,8 @@ from test_engine_bundle import bundle_dir, make_cache, make_video  # noqa: F401 
 @pytest.fixture()
 def client(bundle_dir):  # noqa: F811
     pts = np.array([[100, 70], [220, 190]], float)
-    eng = Engine(bundle_dir, cnn_scorer=lambda lv, c: np.full(len(c), 0.9), landmark_fn=lambda f: pts, pulse_fn=lambda p: {"usable": False, "note": "stub"})
+    eng = Engine(bundle_dir, cnn_scorer=lambda lv, c: np.full(len(c), 0.9), landmark_fn=lambda f: pts, pulse_fn=lambda p: {"usable": False, "note": "stub"},
+                 cam_fn=lambda lv, c: np.ones((len(c), c.shape[1], c.shape[2])))
     app.dependency_overrides[get_engine] = lambda: eng
     yield TestClient(app)
     app.dependency_overrides.clear()
@@ -76,3 +77,11 @@ def test_sample_route_serves_the_browser_preview_when_there_is_one(client, tmp_p
     r = client.get("/sample/a.avi")
     assert r.content == b"webm copy" and r.headers["content-type"].startswith("video/webm")
     assert [s["name"] for s in client.get("/api/samples").json()["samples"]] == ["a.avi"]       # previews are not listed as samples
+
+
+def test_explain_flag_reaches_the_engine(client, tmp_path):
+    v = tmp_path / "v.avi"
+    make_video(v)
+    plain = client.post("/analyze", files={"file": ("clip.avi", v.read_bytes(), "video/x-msvideo")}).json()
+    heat = client.post("/analyze?explain=true", files={"file": ("clip.avi", v.read_bytes(), "video/x-msvideo")}).json()
+    assert plain["explanation"] is None and len(heat["explanation"]["images"]) == 3

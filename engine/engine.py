@@ -55,10 +55,10 @@ def to_jsonable(o):
 
 class Engine:
     def __init__(self, bundle_dir, cnn_scorer=None, landmark_fn=None, pulse_fn=None, frames: int = 12, device: str | None = None,
-                 fallback: bool = True, detector_fn=None, cascade_path=None):
+                 fallback: bool = True, detector_fn=None, cascade_path=None, cam_fn=None):
         self.bundle = Bundle.load(bundle_dir)
         self.frames, self.device = frames, device
-        self._cnn_scorer, self._landmark_fn, self._pulse_fn = cnn_scorer, landmark_fn, pulse_fn
+        self._cnn_scorer, self._landmark_fn, self._pulse_fn, self._cam_fn = cnn_scorer, landmark_fn, pulse_fn, cam_fn
         self._fallback, self._detector_fn, self._cascade_path = fallback, detector_fn, cascade_path
         self._extractor, self._image_ext, self._models, self._wrapped = None, None, {}, None
         self.fallback_error = None
@@ -87,21 +87,31 @@ class Engine:
                     self.fallback_error = f"{type(e).__name__}: {e}"
         return self._wrapped
 
-    def _score_crops(self, level: str, crops: np.ndarray) -> np.ndarray:
-        if self._cnn_scorer is not None:
-            return np.asarray(self._cnn_scorer(level, crops), float)
+    def _model(self, level: str):
         import torch
         import torch.nn as nn
         from torchvision import models
-        from engine.training.finetune import predict
         if level not in self._models:
             dev = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
             m = models.resnet18(weights=None)
             m.fc = nn.Linear(512, 1)
             m.load_state_dict(torch.load(self.bundle.cnn_path(level), map_location=dev))
             self._models[level] = (m.to(dev).eval(), dev)
-        m, dev = self._models[level]
+        return self._models[level]
+
+    def _score_crops(self, level: str, crops: np.ndarray) -> np.ndarray:
+        if self._cnn_scorer is not None:
+            return np.asarray(self._cnn_scorer(level, crops), float)
+        from engine.training.finetune import predict
+        m, dev = self._model(level)
         return predict(m, crops, dev)
+
+    def _cams(self, level: str, crops: np.ndarray) -> np.ndarray:
+        if self._cam_fn is not None:
+            return np.asarray(self._cam_fn(level, crops), float)
+        from engine.explain import gradcam
+        m, dev = self._model(level)
+        return gradcam(m, crops, dev)
 
     def _pulse(self, path: str, max_seconds: float = 20.0) -> dict:
         if self._pulse_fn is not None:
@@ -121,7 +131,7 @@ class Engine:
                          "not used in the verdict")}
 
     # ---- main entry
-    def analyze(self, path: str, with_pulse: bool = True) -> dict:
+    def analyze(self, path: str, with_pulse: bool = True, explain: bool = False) -> dict:
         b, warnings = self.bundle, []
         lm = self._landmarks()
         if hasattr(lm, "used"):
@@ -203,7 +213,15 @@ class Engine:
         cues["pulse"] = self._pulse(str(path)) if with_pulse else None
         if cues["pulse"] is not None:
             cues["pulse"]["used_in_verdict"] = False
-        return to_jsonable({**base, "status": "ok",
+        explanation = None
+        if explain:                                    # heatmaps of the highest-scoring crops, from the same model that gave the score
+            from engine.explain import build_explanation, skipped_explanation, top_frames
+            if band is not None and band["name"] == "low":   # little evidence to map; a map would still show a red spot and mislead
+                explanation = skipped_explanation()
+            else:
+                idx = top_frames(probs, 3)
+                explanation = build_explanation(crops, cues["cnn"]["per_frame_calibrated"], idx, self._cams(level, crops[idx]))
+        return to_jsonable({**base, "status": "ok", "explanation": explanation,
                             "verdict": "likely manipulated" if score >= thr else "no manipulation detected",
                             "score": score, "threshold": thr, "threshold_source": thr_src, "band": band, "second_opinion": second,
                             "reliability": {"level": rel, "reasons": reasons},
