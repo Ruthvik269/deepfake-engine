@@ -1,0 +1,38 @@
+{
+  "levels": [
+    "c23",
+    "c40"
+  ],
+  "reference": {
+    "c23": {
+      "auc_val": 0.9876476906552095,
+      "auc_test": 0.987681755829904,
+      "balanced_accuracy_test": 0.9444444444444444,
+      "true_positive_rate_test": 0.9037037037037037,
+      "false_positive_rate_test": 0.014814814814814815,
+      "n_real_test": 135,
+      "n_fake_test": 540
+    },
+    "c40": {
+      "auc_val": 0.9299423370456215,
+      "auc_test": 0.9003996869584661,
+      "balanced_accuracy_test": 0.8064313265135,
+      "true_positive_rate_test": 0.7471910112359551,
+      "false_positive_rate_test": 0.13432835820895522,
+      "n_real_test": 134,
+      "n_fake_test": 534
+    }
+  },
+  "familiarity": {
+    "limits": {
+      "c23": 5.188241558749468,
+      "c40": 4.45614321334122
+    },
+    "flagged_share_heldout": 0.01870557426112982
+  },
+  "notes": [
+    "Trained and evaluated on FaceForensics++ (Deepfakes, Face2Face, FaceSwap, NeuralTextures) only.",
+    "Calibration assumes equal real and fake priors; the score is a ranking aid, not a probability for your video.",
+    "Reference numbers come from the official test split (18 real videos per level), so they are uncertain."
+  ]
+}

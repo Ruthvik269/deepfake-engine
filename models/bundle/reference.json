@@ -1,0 +1,80 @@
+{
+ "note": "Measured on held-out videos. The detector was trained on FaceForensics++ only (all of its roughly 1,000 videos per type), so the last two rows show how it copes with videos made differently.",
+ "datasets": [
+  {
+   "name": "FaceForensics++ c23, 675 test videos (the kind it was trained on)",
+   "auc": 0.988,
+   "ci": null,
+   "caught5": 96,
+   "real_high": 1
+  },
+  {
+   "name": "FaceForensics++ c40, 668 test videos (heavier compression)",
+   "auc": 0.9,
+   "ci": null,
+   "caught5": 62,
+   "real_high": null
+  },
+  {
+   "name": "DeepFakeDetection, 180 videos (never seen)",
+   "auc": 0.867,
+   "ci": [
+    0.815,
+    0.909
+   ],
+   "caught5": 60,
+   "real_high": 4
+  },
+  {
+   "name": "Celeb-DF v2, 518 videos (never seen)",
+   "auc": 0.658,
+   "ci": [
+    0.616,
+    0.702
+   ],
+   "caught5": 17,
+   "real_high": 22
+  }
+ ],
+ "compression": {
+  "labels": [
+   "orig.",
+   "0",
+   "4",
+   "8",
+   "12",
+   "15",
+   "18",
+   "23"
+  ],
+  "snr": [
+   3.48,
+   3.52,
+   2.56,
+   1.35,
+   -0.79,
+   -1.12,
+   -2.05,
+   -3.05
+  ],
+  "hr_error": [
+   6.46,
+   5.84,
+   6.69,
+   5.99,
+   7.03,
+   6.12,
+   13.19,
+   17.03
+  ],
+  "noise_floor": -3.0,
+  "caption": "Median pulse signal-to-noise ratio of three clean videos re-encoded with H.264 (CRF 0 is lossless, a higher number is more compression). By CRF 23 the pulse is at the noise floor, which is why this system does not use the pulse to decide."
+ },
+ "tried": [
+  "Tripling the training data (all of FaceForensics++) raised the in-domain AUC from 0.967 to 0.985 and cut false alarms at heavy compression from 22% to 13%, but did not help on Celeb-DF (0.70 before, 0.66 now; within the run-to-run spread).",
+  "Training on blurred and recompressed copies made every result worse.",
+  "Combining several cues, or choosing the model by video quality, gave no gain over one model.",
+  "Frozen general-purpose features (ImageNet and DINOv2 models) reached 0.60 to 0.68 on Celeb-DF.",
+  "Training on self-blended fake faces, with no fake videos at all, gave about 0.69 on Celeb-DF."
+ ]
+}

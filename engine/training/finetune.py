@@ -14,17 +14,31 @@ from engine.data import scan_videos
 from .feature_analysis import group_bootstrap_auc
 
 
-def load_split_crops(root, compression: str, cache: str, splits, max_videos: int = 0, min_found: int = 4):
-    """Return (crops (N, H, W, 3) uint8, meta DataFrame with uid/label/group/method/split per crop)."""
+def _crop_items(root, compression, cache, splits, max_videos):
     df = scan_videos(root, compression)
     df = df[df.split.isin(list(splits))].sort_values("uid")
     if max_videos:                                           # small balanced subset, for smoke tests
         df = pd.concat([g.head(max_videos) for _, g in df.groupby("label")])
-    crops, meta = [], []
+    items = []
     for r in df.itertuples():
         f = Path(cache) / "crops" / compression / f"{r.method}__{r.video_id}.npz"
-        if not f.exists():
-            continue
+        if f.exists():
+            items.append((r, f))
+    return items
+
+
+def load_split_crops(root, compression: str, cache: str, splits, max_videos: int = 0, min_found: int = 4, memmap_dir=None, log=print):
+    """Return (crops (N, H, W, 3) uint8, meta DataFrame with uid/label/group/method/split per crop).
+
+    With memmap_dir, the crops are written once into a file there and returned as a read-only memory-mapped array, so a large training
+    set (the full FaceForensics++ train split is about 6 GB of crops) does not have to fit in RAM; training reads one batch at a time.
+    The file is reused while the cached crop files are unchanged. Without it, the crops are copied into one array video by video, so
+    memory peaks at about one copy, not two."""
+    items = _crop_items(root, compression, cache, splits, max_videos)
+    if memmap_dir is not None:
+        return _load_memmap(items, compression, splits, max_videos, min_found, memmap_dir, log)
+    crops, meta = [], []
+    for r, f in items:
         c = np.load(f, allow_pickle=True)["crops"]
         if len(c) < min_found:
             continue
@@ -32,7 +46,71 @@ def load_split_crops(root, compression: str, cache: str, splits, max_videos: int
         meta += [(r.uid, r.label, r.group, r.method, r.split)] * len(c)
     if not crops:
         raise ValueError(f"no cached crops found for {compression} {list(splits)}; run extract_frame_features.py first")
-    return np.concatenate(crops), pd.DataFrame(meta, columns=["uid", "label", "group", "method", "split"])
+    X = np.empty((sum(len(c) for c in crops),) + crops[0].shape[1:], np.uint8)
+    pos = 0
+    for i in range(len(crops)):                              # move, freeing each video's crops as soon as they are copied
+        n = len(crops[i])
+        X[pos:pos + n] = crops[i]
+        pos += n
+        crops[i] = None
+    return X, pd.DataFrame(meta, columns=["uid", "label", "group", "method", "split"])
+
+
+def _load_memmap(items, compression, splits, max_videos, min_found, memmap_dir, log=print):
+    """Each version of the crop file is named after a fingerprint of the cached crop files and written under a temporary name first.
+    So a file that may still be memory-mapped is never opened for writing again (Windows forbids that), a half-written file is never
+    reused, and changed crops simply produce a new file. Old versions are deleted when the system allows it."""
+    import hashlib
+    import os
+    d = Path(memmap_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    key = f"{compression}_{'-'.join(sorted(splits))}_n{max_videos}_m{min_found}"
+    tag = hashlib.sha1("|".join(f"{f.name}:{f.stat().st_size}:{f.stat().st_mtime_ns}" for _, f in items).encode()).hexdigest()[:16]
+    xp, mp = d / f"crops_{key}_{tag}.npy", d / f"meta_{key}_{tag}.csv"
+    dtypes = {"uid": str, "group": str, "method": str, "split": str}
+    if xp.exists() and mp.exists():
+        log(f"reusing the crop file {xp} (the cached crops have not changed)")
+    else:
+        import time
+        t0, step = time.time(), max(1, len(items) // 10)
+        log(f"writing the {compression} {'+'.join(splits)} crops of {len(items)} videos into {xp} (done once; reused later) ...")
+        counts, shape = [], None
+        for k, (_, f) in enumerate(items, 1):                # first pass: how many crops, without keeping them
+            if k % step == 0:
+                log(f"   counting: {k}/{len(items)} videos, {(time.time() - t0) / 60:.1f} min")
+            with np.load(f, allow_pickle=True) as z:
+                c = z["crops"]
+                counts.append(len(c))
+                if shape is None and len(c):
+                    shape = c.shape[1:]
+        keep = [(r, f, n) for (r, f), n in zip(items, counts) if n >= min_found]
+        if not keep:
+            raise ValueError(f"no cached crops found for {compression} {list(splits)}; run extract_frame_features.py first")
+        total = sum(n for _, _, n in keep)
+        tmp = d / (xp.name + ".partial")
+        X = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.uint8, shape=(total,) + tuple(shape))
+        pos, meta = 0, []
+        for k, (r, f, n) in enumerate(keep, 1):              # second pass: write the crops into the file
+            if k % step == 0:
+                log(f"   writing: {k}/{len(keep)} videos ({pos * int(np.prod(shape)) / 1e9:.1f} GB), {(time.time() - t0) / 60:.1f} min")
+            with np.load(f, allow_pickle=True) as z:
+                X[pos:pos + n] = z["crops"]
+            pos += n
+            meta += [(r.uid, r.label, r.group, r.method, r.split)] * n
+        X.flush()
+        del X                                                # close the mapping before the rename
+        os.replace(tmp, xp)
+        mtmp = d / (mp.name + ".partial")
+        pd.DataFrame(meta, columns=["uid", "label", "group", "method", "split"]).to_csv(mtmp, index=False)
+        os.replace(mtmp, mp)
+        log(f"crop file ready: {total} crops, {total * int(np.prod(shape)) / 1e9:.1f} GB, {(time.time() - t0) / 60:.1f} min")
+        for old in list(d.glob(f"crops_{key}_*.npy")) + list(d.glob(f"meta_{key}_*.csv")):
+            if old not in (xp, mp):
+                try:
+                    old.unlink()
+                except OSError:                              # still mapped by an earlier array (Windows): leave it
+                    pass
+    return np.load(xp, mmap_mode="r"), pd.read_csv(mp, dtype=dtypes)
 
 
 def video_table(meta: pd.DataFrame, prob: np.ndarray) -> pd.DataFrame:
@@ -119,10 +197,15 @@ def fine_tune(Xtr, mtr, Xva, mva, epochs: int = 4, batch: int = 32, lr: float = 
     mean = torch.tensor(MEAN, device=dev).view(1, 3, 1, 1)
     std = torch.tensor(STD, device=dev).view(1, 3, 1, 1)
     best, best_state, history = -1.0, None, []
+    import time
+    nb = (len(Xtr) + batch - 1) // batch
+    every = max(1, nb // 10)
+    log(f"training on {len(Xtr)} crops: {nb} batches per epoch, {epochs} epochs")
     for ep in range(1, epochs + 1):
         model.train()
         perm, total = rng.permutation(len(Xtr)), 0.0
-        for i in range(0, len(perm), batch):
+        t0 = time.time()
+        for bi, i in enumerate(range(0, len(perm), batch), 1):
             idx = perm[i:i + batch]
             xb = _prep(training_batch(Xtr, idx, augment, arng), dev, mean, std, True)
             yb = torch.from_numpy(y[idx]).to(dev)
@@ -131,6 +214,10 @@ def fine_tune(Xtr, mtr, Xva, mva, epochs: int = 4, batch: int = 32, lr: float = 
             loss.backward()
             opt.step()
             total += loss.item() * len(idx)
+            if bi % every == 0 and bi < nb:
+                el = (time.time() - t0) / 60
+                log(f"   epoch {ep}: {bi}/{nb} batches ({100 * bi // nb}%), {el:.1f} min so far, about {el * (nb - bi) / bi:.1f} min left in this epoch")
+        log(f"   epoch {ep}: training pass done in {(time.time() - t0) / 60:.1f} min; checking on the validation crops ...")
         v = video_table(mva, predict(model, Xva, dev))
         auc = video_auc(v)
         history.append({"epoch": ep, "train_loss": total / len(Xtr), "val_video_auc": auc})

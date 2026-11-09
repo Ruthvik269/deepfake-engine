@@ -1,0 +1,86 @@
+{
+ "note": "Phase 1 models (300 videos per type). Measured on held-out test videos. The detector was trained on FaceForensics++ only, so the other rows show how it copes with videos made differently.",
+ "datasets": [
+  {
+   "name": "FaceForensics++ c23 (the kind of video it was trained on)",
+   "auc": 0.98,
+   "ci": [
+    0.97,
+    0.989
+   ],
+   "caught5": 88,
+   "real_high": 0
+  },
+  {
+   "name": "FaceForensics++ c40 (heavier compression)",
+   "auc": 0.84,
+   "ci": [
+    0.808,
+    0.876
+   ],
+   "caught5": 30,
+   "real_high": null
+  },
+  {
+   "name": "DeepFakeDetection (never seen)",
+   "auc": 0.86,
+   "ci": [
+    0.817,
+    0.901
+   ],
+   "caught5": 48,
+   "real_high": 6
+  },
+  {
+   "name": "Celeb-DF v2 (never seen)",
+   "auc": 0.7,
+   "ci": [
+    0.65,
+    0.758
+   ],
+   "caught5": 22,
+   "real_high": 18
+  }
+ ],
+ "compression": {
+  "labels": [
+   "orig.",
+   "0",
+   "4",
+   "8",
+   "12",
+   "15",
+   "18",
+   "23"
+  ],
+  "snr": [
+   3.48,
+   3.52,
+   2.56,
+   1.35,
+   -0.79,
+   -1.12,
+   -2.05,
+   -3.05
+  ],
+  "hr_error": [
+   6.46,
+   5.84,
+   6.69,
+   5.99,
+   7.03,
+   6.12,
+   13.19,
+   17.03
+  ],
+  "noise_floor": -3.0,
+  "caption": "Median pulse signal-to-noise ratio of three clean videos re-encoded with H.264 (CRF 0 is lossless, a higher number is more compression). By CRF 23 the pulse is at the noise floor, which is why this system does not use the pulse to decide."
+ },
+ "tried": [
+  "More training data helped on FaceForensics++ and DeepFakeDetection, but did not clearly help on Celeb-DF.",
+  "Training on blurred and recompressed copies made every result worse.",
+  "Combining several cues, or choosing the model by video quality, gave no gain over one model.",
+  "Frozen general-purpose features (ImageNet and DINOv2 models) reached 0.60 to 0.68 on Celeb-DF.",
+  "Training on self-blended fake faces, with no fake videos at all, gave about 0.69 on Celeb-DF."
+ ]
+}

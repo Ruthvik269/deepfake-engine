@@ -113,10 +113,11 @@ def main():
                 picks.append({"path": str(sub.iloc[0].path), "key": key, "label": label, "note": note, "source": "FaceForensics++"})
     except Exception as e:
         print(f"FaceForensics++ examples skipped ({type(e).__name__}: {str(e)[:80]})")
-    for path, key, label, note, src in (("data/clip.mp4", "own_clip", "real", "A short clip recorded with a webcam (real).", "own clip"),
-                                        ("data/download.mp4", "tiny_clip", "fake", "A tiny, low-quality clip believed to be fake. Small faces make the system less reliable.", "own clip")):
+    for path, key, label, note, src, ltext in (("data/clip.mp4", "own_clip", "real", "A short clip recorded with a webcam (real).", "own clip", "real (recorded by us)"),
+                                               ("data/download.mp4", "tiny_clip", "fake", "A tiny, low-quality clip believed to be fake. Small faces make the system less reliable.",
+                                                "own clip", "believed fake (from the internet; not verified)")):
         if Path(path).exists():
-            picks.append({"path": path, "key": key, "label": label, "note": note, "source": src})
+            picks.append({"path": path, "key": key, "label": label, "note": note, "source": src, "label_text": ltext})
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     manifest = []
@@ -127,7 +128,8 @@ def main():
             continue
         name = f"{i:02d}_{p['key']}{src.suffix.lower()}"
         shutil.copy(src, out / name)
-        manifest.append({"name": name, "title": f"Sample {i} ({p['source']})", "label": p["label"], "note": p["note"]})
+        manifest.append({"name": name, "title": f"Sample {i} ({p['source']})", "label": p["label"], "note": p["note"],
+                         "label_text": p.get("label_text") or f"{p['label']} (from the {p['source']} dataset)"})
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     print(f"{len(manifest)} sample clips written to {out}")
     made = sum(make_preview(out / m["name"], out / "previews") is not None for m in manifest)

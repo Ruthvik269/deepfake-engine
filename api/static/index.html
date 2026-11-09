@@ -92,12 +92,12 @@ async function loadSamples(){try{const j=await(await fetch('/api/samples')).json
 async function runSample(s){$('out').classList.add('hidden');$('known').classList.add('hidden');$('prevnote').classList.add('hidden');const v=$('preview');v.onerror=()=>{v.classList.add('hidden');$('prevnote').classList.remove('hidden');if(!$('out').classList.contains('hidden'))$('out').scrollIntoView({block:'start'})};v.src='/sample/'+encodeURIComponent(s.name);v.classList.remove('hidden');
  $('busy').classList.remove('hidden');
  try{const r=await fetch('/analyze_sample?explain=true&name='+encodeURIComponent(s.name)+'&pulse='+$('pulse').checked,{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);show(j);
-  if(j.sample&&j.sample.label&&j.sample.label!=='unknown'){const k=$('known');k.textContent='Known label from the dataset: '+j.sample.label+(j.sample.note?'. '+j.sample.note:'');k.classList.remove('hidden')}}
+  if(j.sample&&j.sample.label&&j.sample.label!=='unknown'){const k=$('known');k.textContent='Known label: '+(j.sample.label_text||j.sample.label)+(j.sample.note?'. '+j.sample.note:'');k.classList.remove('hidden')}}
  catch(e){alert('Error: '+e.message)}
  $('busy').classList.add('hidden')}
 async function loadRef(){try{const j=await(await fetch('/api/reference')).json();$('refcard').classList.remove('hidden');$('refnote').textContent=j.note;
  $('reftab').innerHTML='<tr><th>Test set</th><th>AUC</th><th>Fakes caught at 5% false alarms</th><th>Real videos reaching the high band</th></tr>'+
-  j.datasets.map(d=>'<tr><td>'+d.name+'</td><td>'+d.auc.toFixed(2)+' ('+d.ci[0].toFixed(2)+' to '+d.ci[1].toFixed(2)+')</td><td>'+(d.caught5==null?'n/a':d.caught5+'%')+'</td><td>'+(d.real_high==null?'n/a':d.real_high+'%')+'</td></tr>').join('');
+  j.datasets.map(d=>'<tr><td>'+d.name+'</td><td>'+d.auc.toFixed(2)+(d.ci?' ('+d.ci[0].toFixed(2)+' to '+d.ci[1].toFixed(2)+')':'')+'</td><td>'+(d.caught5==null?'n/a':d.caught5+'%')+'</td><td>'+(d.real_high==null?'n/a':d.real_high+'%')+'</td></tr>').join('');
  drawChart(j.compression);$('chartcap').textContent=j.compression.caption;$('tried').innerHTML=j.tried.map(t=>'<li>'+t+'</li>').join('')}catch(e){}}
 function drawChart(c){const[x,w,h]=setup($('refchart'));const n=c.labels.length,L=34,B=18,lo=-4,hi=4,px=i=>L+i/(n-1)*(w-L-8),py=v=>(h-B)-(v-lo)/(hi-lo)*(h-B-6);
  x.font='11px system-ui';x.fillStyle=css('--muted');x.fillText('SNR (dB)',w-56,12);

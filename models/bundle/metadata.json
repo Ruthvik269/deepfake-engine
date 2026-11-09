@@ -5,30 +5,30 @@
   ],
   "reference": {
     "c23": {
-      "auc_val": 0.9783000000000001,
-      "auc_test": 0.9819234404536863,
-      "balanced_accuracy_test": 0.904891304347826,
-      "true_positive_rate_test": 0.8315217391304348,
-      "false_positive_rate_test": 0.021739130434782608,
-      "n_real_test": 46,
-      "n_fake_test": 184
+      "auc_val": 0.9876476906552095,
+      "auc_test": 0.987681755829904,
+      "balanced_accuracy_test": 0.9444444444444444,
+      "true_positive_rate_test": 0.9037037037037037,
+      "false_positive_rate_test": 0.014814814814814815,
+      "n_real_test": 135,
+      "n_fake_test": 540
     },
     "c40": {
-      "auc_val": 0.8743,
-      "auc_test": 0.8099617773530817,
-      "balanced_accuracy_test": 0.709866220735786,
-      "true_positive_rate_test": 0.6153846153846154,
-      "false_positive_rate_test": 0.1956521739130435,
-      "n_real_test": 46,
-      "n_fake_test": 182
+      "auc_val": 0.9299423370456215,
+      "auc_test": 0.9003996869584661,
+      "balanced_accuracy_test": 0.8064313265135,
+      "true_positive_rate_test": 0.7471910112359551,
+      "false_positive_rate_test": 0.13432835820895522,
+      "n_real_test": 134,
+      "n_fake_test": 534
     }
   },
   "familiarity": {
     "limits": {
-      "c23": 4.0,
-      "c40": 4.0
+      "c23": 5.188241558749468,
+      "c40": 4.45614321334122
     },
-    "flagged_share_heldout": 0.032359081419624215
+    "flagged_share_heldout": 0.01870557426112982
   },
   "notes": [
     "Trained and evaluated on FaceForensics++ (Deepfakes, Face2Face, FaceSwap, NeuralTextures) only.",

@@ -4,6 +4,7 @@ python scripts/finetune_spatial.py --smoke                  # tiny test run firs
 python scripts/finetune_spatial.py --epochs 4
 python scripts/finetune_spatial.py --epochs 4 --eval-compression c40"""
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,7 @@ from engine.training.finetune import (auc_by_method, compare_levels, fine_tune, 
 
 
 def main():
+    sys.stdout.reconfigure(line_buffering=True)               # show progress at once, also when run by retrain_all.py
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="data/FaceForensics")
     ap.add_argument("--compression", default="c23")
@@ -24,6 +26,7 @@ def main():
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--smoke", action="store_true", help="tiny run to check that everything works")
+    ap.add_argument("--memmap", default=None, help="keep the training crops in a file in this folder instead of in RAM (for the full dataset)")
     a = ap.parse_args()
     if a.smoke:
         a.epochs, a.batch, maxv = 1, 8, 12
@@ -31,7 +34,7 @@ def main():
         maxv = 0
 
     print("loading crops ...")
-    Xtr, mtr = load_split_crops(a.root, a.compression, a.cache, ["train"], maxv)
+    Xtr, mtr = load_split_crops(a.root, a.compression, a.cache, ["train"], maxv, memmap_dir=a.memmap)
     for extra in a.train_also:                               # mixed-level training: same videos at other levels
         Xe_, me_ = load_split_crops(a.root, extra, a.cache, ["train"], maxv)
         Xtr, mtr = np.concatenate([Xtr, Xe_]), pd.concat([mtr, me_], ignore_index=True)

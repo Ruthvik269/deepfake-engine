@@ -3,7 +3,14 @@ Before running: download c40 videos too (same --num_videos as c23) and make sure
   python scripts/retrain_all.py --dry-run          # just list the steps
   python scripts/retrain_all.py                    # run all (hours)
   python scripts/retrain_all.py --from-step 4      # resume after a failure
-Logs: logs/<step>.log. It stops at the first failing step and tells you how to resume."""
+Logs: logs/<step>.log. It stops at the first failing step and tells you how to resume.
+
+Full-data mode (after downloading all FaceForensics++ videos at c23 and c40):
+  python scripts/retrain_all.py --full --dry-run
+  python scripts/retrain_all.py --full
+It extracts crops for the new videos (already cached ones are skipped), trains both levels with the training crops kept on disk
+(--memmap), writes the new bundle to models/bundle_v2 so the demo's models/bundle is NOT touched, then scores BOTH the new and the
+current bundle on the same full test split, and the new bundle on DeepFakeDetection and Celeb-DF."""
 import argparse
 import subprocess
 import sys
@@ -32,25 +39,67 @@ def build_steps(epochs=6, dfd_real=r"data\DFD\original_sequences", dfd_fake=r"da
     return steps
 
 
-def run(steps, start=1, dry=False, logdir="logs", python=None):
-    """Runs steps[start-1:], streaming output to the console and logs/<name>.log. Returns 0, or the failing step's exit code."""
+def build_full_steps(epochs=6, out="models/bundle_v2", old_bundle="models/bundle", memmap="cache/memmap", tag="full",
+                     dfd_real=r"data\DFD\original_sequences", dfd_fake=r"data\DFD\manipulated_sequences",
+                     celebdf_list=r"data\Celeb-DF-v2\List_of_testing_videos.txt"):
+    """Steps for retraining on the full dataset. The new bundle goes to `out`; the current one (`old_bundle`) is only read, and is scored
+    on the same full test split so old and new can be compared fairly."""
+    if Path(out).resolve() == Path(old_bundle).resolve():
+        raise ValueError(f"the new bundle must not overwrite the demo's bundle ({old_bundle}); choose another --out")
+    e = str(epochs)
+    return [
+        ("extract_c23", ["scripts/extract_frame_features.py", "--compression", "c23"]),
+        ("extract_c40", ["scripts/extract_frame_features.py", "--compression", "c40"]),
+        ("finetune_c23", ["scripts/finetune_spatial.py", "--epochs", e, "--eval-compression", "c40", "--memmap", memmap]),
+        ("finetune_c40", ["scripts/finetune_spatial.py", "--compression", "c40", "--eval-compression", "c23", "--epochs", e, "--memmap", memmap]),
+        ("build_bundle", ["scripts/build_bundle.py", "--out", out]),
+        ("validate_c23_new", ["scripts/validate_engine.py", "--compression", "c23", "--bundle", out]),
+        ("validate_c40_new", ["scripts/validate_engine.py", "--compression", "c40", "--bundle", out]),
+        ("validate_c23_old", ["scripts/validate_engine.py", "--compression", "c23", "--bundle", old_bundle]),
+        ("validate_c40_old", ["scripts/validate_engine.py", "--compression", "c40", "--bundle", old_bundle]),
+        ("external_dfd_new", ["scripts/evaluate_external.py", "--name", f"dfd_{tag}", "--real", dfd_real, "--fake", dfd_fake, "--bundle", out]),
+        ("external_celebdf_new", ["scripts/evaluate_external.py", "--name", f"celebdf_{tag}", "--list", celebdf_list, "--bundle", out]),
+    ]
+
+
+def resume_command(argv, step: int) -> str:
+    """The command that resumes this exact run (same options, e.g. --full) from `step`."""
+    args, skip = [], False
+    for x in argv[1:]:
+        if skip:
+            skip = False
+            continue
+        if x == "--from-step":
+            skip = True
+            continue
+        if x.startswith("--from-step="):
+            continue
+        args.append(x)
+    return " ".join(["python", "scripts/retrain_all.py"] + args + ["--from-step", str(step)])
+
+
+def run(steps, start=1, dry=False, logdir="logs", python=None, argv=None):
+    """Runs steps[start-1:], streaming output to the console and logs/<name>.log as it happens. Returns 0, or the failing step's exit code."""
+    import os
     python = python or sys.executable
+    argv = argv if argv is not None else sys.argv
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}             # without this a step's output is held back until it ends
     Path(logdir).mkdir(exist_ok=True)
     for i, (name, args) in enumerate(steps, 1):
-        cmd = [python] + args
+        cmd = [python, "-u"] + args
         print(f"\n=== step {i}/{len(steps)}: {name}\n    {' '.join(cmd)}", flush=True)
         if i < start or dry:
             continue
         t0 = time.time()
         with open(Path(logdir) / f"{name}.log", "w", encoding="utf-8") as log:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env)
             for line in p.stdout:
-                sys.stdout.write(line); log.write(line)
+                sys.stdout.write(line); sys.stdout.flush(); log.write(line); log.flush()
             code = p.wait()
         mins = (time.time() - t0) / 60
         if code != 0:
             print(f"\nstep {i} ({name}) FAILED with exit code {code} after {mins:.1f} min. See {logdir}/{name}.log. "
-                  f"Fix it, then resume with:  python scripts/retrain_all.py --from-step {i}", flush=True)
+                  f"Fix it, then resume with:  {resume_command(argv, i)}", flush=True)
             return code
         print(f"--- step {i} done in {mins:.1f} min", flush=True)
     return 0
@@ -65,11 +114,23 @@ def main():
     ap.add_argument("--skip-external", action="store_true")
     ap.add_argument("--dfd-real", default=r"data\DFD\original_sequences")
     ap.add_argument("--dfd-fake", default=r"data\DFD\manipulated_sequences")
+    ap.add_argument("--full", action="store_true", help="full-data mode: new bundle in --out, old bundle untouched (see the top of this file)")
+    ap.add_argument("--out", default="models/bundle_v2")
+    ap.add_argument("--memmap", default="cache/memmap")
+    ap.add_argument("--tag", default="full")
+    ap.add_argument("--celebdf-list", default=r"data\Celeb-DF-v2\List_of_testing_videos.txt")
     a = ap.parse_args()
-    steps = build_steps(a.epochs, a.dfd_real, a.dfd_fake, not a.skip_c40_extract, not a.skip_external)
+    if a.full:
+        steps = build_full_steps(a.epochs, a.out, "models/bundle", a.memmap, a.tag, a.dfd_real, a.dfd_fake, a.celebdf_list)
+    else:
+        steps = build_steps(a.epochs, a.dfd_real, a.dfd_fake, not a.skip_c40_extract, not a.skip_external)
     code = run(steps, a.from_step, a.dry_run)
     if code == 0 and not a.dry_run:
-        print("\nAll steps finished. Paste the summaries of: finetune_c23, finetune_c40, build_bundle, validate_c23, validate_c40, external_dfd_v2.")
+        if a.full:
+            print("\nAll steps finished. Paste the summaries of: finetune_c23, finetune_c40, build_bundle, the four validate_ steps and the two external_ steps."
+                  "\nThe demo still uses models/bundle until you decide to switch.")
+        else:
+            print("\nAll steps finished. Paste the summaries of: finetune_c23, finetune_c40, build_bundle, validate_c23, validate_c40, external_dfd_v2.")
     sys.exit(code)
 
 

@@ -64,9 +64,10 @@ def list_samples(samples_dir) -> list[dict]:
     out, seen = [], set()
     for e in _manifest(d):
         if e["name"] in files and e["name"] not in seen:
-            out.append({"name": e["name"], "title": e.get("title") or e["name"], "label": e.get("label", "unknown"), "note": e.get("note", "")})
+            out.append({"name": e["name"], "title": e.get("title") or e["name"], "label": e.get("label", "unknown"), "note": e.get("note", ""),
+                        "label_text": e.get("label_text", "")})
             seen.add(e["name"])
-    out += [{"name": n, "title": n, "label": "unknown", "note": ""} for n in sorted(files - seen)]
+    out += [{"name": n, "title": n, "label": "unknown", "note": "", "label_text": ""} for n in sorted(files - seen)]
     return out
 
 

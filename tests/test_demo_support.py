@@ -36,6 +36,7 @@ def test_sample_listing_order_and_filtering(tmp_path):
     (tmp_path / "manifest.json").write_text(json.dumps([{"name": "c.AVI", "title": "First", "label": "fake", "note": "n"}, {"name": "gone.mp4"}, "junk"]))
     s = list_samples(tmp_path)
     assert [x["name"] for x in s] == ["c.AVI", "a.mp4", "b.mp4"] and s[0]["title"] == "First" and s[0]["label"] == "fake" and s[1]["label"] == "unknown"
+    assert s[0]["label_text"] == "" and s[1]["label_text"] == ""                     # absent in an old manifest: the page falls back to the label
     assert list_samples(tmp_path / "missing") == []
     (tmp_path / "manifest.json").write_text("not json")
     assert len(list_samples(tmp_path)) == 3
@@ -110,3 +111,38 @@ def test_preview_for_prefers_the_preview_copy(tmp_path):
     assert preview_for(clip) == tmp_path / "previews" / "a.mp4"
     (tmp_path / "previews" / "a.webm").write_bytes(b"z")
     assert preview_for(clip) == tmp_path / "previews" / "a.webm"                # WebM is preferred
+
+
+
+def test_every_shipped_reference_file_is_well_formed():
+    from pathlib import Path
+    files = list(Path("models").glob("bundle*/reference.json"))
+    for f in files:
+        ref = json.loads(f.read_text(encoding="utf-8"))
+        assert {"note", "datasets", "compression", "tried"} <= set(ref)
+        for d in ref["datasets"]:
+            assert 0 < d["auc"] <= 1 and (d["ci"] is None or d["ci"][0] < d["auc"] < d["ci"][1])
+
+
+def test_sample_set_records_where_each_label_comes_from(tmp_path, monkeypatch):
+    import sys
+    import cv2
+    root = tmp_path / "proj"
+    (root / "data").mkdir(parents=True)
+    vids = {}
+    for n in ("c_real.mp4", "c_fake.mp4", "d_fake.mp4", "clip.mp4", "download.mp4"):
+        p = root / "data" / n
+        _mp4v_clip(p)
+        vids[n] = str(p)
+    celeb = pd.DataFrame({"path": [vids["c_real.mp4"], vids["c_fake.mp4"]], "label": [0, 1], "status": "ok", "score": [0.1, 0.9]})
+    dfd = pd.DataFrame({"path": [vids["d_fake.mp4"]], "label": [1], "status": ["ok"], "score": [0.95]})
+    celeb.to_csv(tmp_path / "celeb.csv", index=False)
+    dfd.to_csv(tmp_path / "dfd.csv", index=False)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["x", "--celebdf", str(tmp_path / "celeb.csv"), "--dfd", str(tmp_path / "dfd.csv"), "--ff-root", "missing", "--out", "samples"])
+    mss.main()
+    m = json.loads((root / "samples" / "manifest.json").read_text(encoding="utf-8"))
+    by = {e["name"].split("_", 1)[1].rsplit(".", 1)[0]: e for e in m}
+    assert by["celebdf_fake_high"]["label_text"] == "fake (from the Celeb-DF dataset)"
+    assert by["own_clip"]["label_text"] == "real (recorded by us)"
+    assert by["tiny_clip"]["label_text"].startswith("believed fake") and "not verified" in by["tiny_clip"]["label_text"]
