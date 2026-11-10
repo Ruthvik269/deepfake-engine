@@ -3,6 +3,8 @@ Everything is read from local files, so the demo works with no internet."""
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 ALLOWED = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
@@ -90,3 +92,20 @@ def preview_for(path: Path) -> Path:
         if prev.is_file():
             return prev
     return Path(path)
+
+
+def transcode_recording(src, dst, crf: int = 23, fps: int = 30) -> None:
+    """Make a browser webcam recording readable and comparable. Browser recordings (WebM) often have no frame count and a varying frame
+    rate, which video readers handle badly, so the clip is re-encoded as H.264 at CRF 23 (the setting of the FaceForensics++ c23 training
+    videos) with a constant frame rate. Raises RuntimeError with the reason if that is not possible."""
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        raise RuntimeError("ffmpeg is not installed, so the webcam recording cannot be converted for analysis")
+    cmd = [ff, "-y", "-v", "error", "-i", str(src), "-r", str(fps), "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264",
+           "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p", "-an", str(dst)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("converting the webcam recording took too long")
+    if r.returncode != 0 or not Path(dst).exists() or Path(dst).stat().st_size == 0:
+        raise RuntimeError("could not convert the webcam recording: " + (r.stderr or "").strip()[-200:])

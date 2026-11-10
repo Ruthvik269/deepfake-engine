@@ -55,13 +55,14 @@ def to_jsonable(o):
 
 class Engine:
     def __init__(self, bundle_dir, cnn_scorer=None, landmark_fn=None, pulse_fn=None, frames: int = 12, device: str | None = None,
-                 fallback: bool = True, detector_fn=None, cascade_path=None, cam_fn=None):
+                 fallback: bool = True, detector_fn=None, cascade_path=None, cam_fn=None, multi_landmark_fn=None):
         self.bundle = Bundle.load(bundle_dir)
         self.frames, self.device = frames, device
         self._cnn_scorer, self._landmark_fn, self._pulse_fn, self._cam_fn = cnn_scorer, landmark_fn, pulse_fn, cam_fn
         self._fallback, self._detector_fn, self._cascade_path = fallback, detector_fn, cascade_path
         self._extractor, self._image_ext, self._models, self._wrapped = None, None, {}, None
         self.fallback_error = None
+        self._multi_landmark_fn, self._multi = multi_landmark_fn, {}
 
     # ---- lazy heavy components
     def _face_extractor(self):                      # consecutive frames (pulse): tracks the face from frame to frame
@@ -86,6 +87,24 @@ class Engine:
                 except Exception as e:                       # e.g. OpenCV's cascade file missing: carry on without the fallback
                     self.fallback_error = f"{type(e).__name__}: {e}"
         return self._wrapped
+
+    def _multi_landmarks(self, max_faces: int):
+        """All faces per frame (for analyze_faces); one extractor per face limit, created on first use."""
+        if self._multi_landmark_fn is not None:
+            return self._multi_landmark_fn
+        if max_faces not in self._multi:
+            from engine.preprocess.face import FaceROIExtractor
+            from engine.preprocess.fallback import haar_detector_all
+            from engine.preprocess.multiface import MultiFaceLandmarks
+            detect_all = None
+            if self._fallback:
+                try:
+                    detect_all = haar_detector_all(cascade_path=self._cascade_path)
+                except Exception as e:                   # cascade file missing: tiles still help
+                    self.fallback_error = f"{type(e).__name__}: {e}"
+            base = FaceROIExtractor(image_mode=True, max_faces=max_faces).all_landmarks
+            self._multi[max_faces] = MultiFaceLandmarks(base, detect_all, max_faces=max_faces)
+        return self._multi[max_faces]
 
     def _model(self, level: str):
         import torch
@@ -132,12 +151,17 @@ class Engine:
 
     # ---- main entry
     def analyze(self, path: str, with_pulse: bool = True, explain: bool = False) -> dict:
-        b, warnings = self.bundle, []
         lm = self._landmarks()
         if hasattr(lm, "used"):
             lm.used = 0
         crops, quals, info = extract_face_crops(str(path), self.frames, 224, landmark_fn=lm)
         frames = {"sampled": info["sampled"], "face_found": int(len(crops)), "via_fallback": int(getattr(lm, "used", 0))}
+        return self._judge(path, crops, quals, info, frames, explain, (lambda: self._pulse(str(path))) if with_pulse else None)
+
+    def _judge(self, path, crops, quals, info, frames, explain: bool = False, pulse=None) -> dict:
+        """The verdict for one face's crops: quality and level, score, calibration, band, reliability, second opinion, heatmaps.
+        pulse: None, or a function that returns the pulse cue (called only when there is a verdict)."""
+        b, warnings = self.bundle, []
         base = {"frames": frames, "disclaimer": DISCLAIMER}
         if len(crops) < MIN_CROPS:
             return to_jsonable({**base, "status": "abstained", "verdict": None, "score": None,
@@ -210,7 +234,7 @@ class Engine:
         feats = crops_features(crops).reshape(1, -1)
         cues["frequency"] = {"score": float(b.d["freq_models"][level].predict_proba(feats)[0, 1]), "used_in_verdict": False,
                              "note": "weak cue (reference AUC about 0.65 to 0.70); mostly reflects face smoothness"}
-        cues["pulse"] = self._pulse(str(path)) if with_pulse else None
+        cues["pulse"] = pulse() if pulse is not None else None
         if cues["pulse"] is not None:
             cues["pulse"]["used_in_verdict"] = False
         explanation = None
@@ -228,6 +252,42 @@ class Engine:
                             "quality": {"detected_level": level, "level_confidence": level_conf, "features": q, "out_of_range": out_of_range,
                                     "familiarity": fam},
                             "cues": cues, "reference_performance": ref, "warnings": warnings})
+
+    def analyze_faces(self, path: str, explain: bool = False, max_faces: int = 5) -> dict:
+        """Several people in one video: one result per person (face track), and the video's verdict from its most suspicious face.
+        Not done here: the pulse (it needs one face followed through consecutive frames), and the fallback detector for small faces
+        (it handles one face only). Faces seen in fewer than MIN_CROPS sampled frames are counted but not judged."""
+        import cv2
+        from engine.explain import data_uri
+        from engine.preprocess.multiface import extract_face_tracks
+        tracks, info = extract_face_tracks(str(path), self.frames, 224, multi_landmark_fn=self._multi_landmarks(max_faces), max_faces=max_faces)
+        people, brief = [], 0
+        for t in tracks:
+            if len(t["crops"]) < MIN_CROPS:
+                brief += 1
+                continue
+            frames = {"sampled": info["sampled"], "face_found": int(len(t["crops"])), "via_fallback": 0}
+            r = self._judge(path, t["crops"], t["quals"], info, frames, explain)
+            mid = len(t["crops"]) // 2
+            r["face"] = {"person": len(people) + 1, "frames": t["frames"], "box": [int(v) for v in t["boxes"][mid]], "share_of_frame": t["area"],
+                         "thumbnail": data_uri(cv2.resize(t["crops"][mid], (96, 96), interpolation=cv2.INTER_AREA))}
+            people.append(r)
+        base = {"mode": "multi_face", "disclaimer": DISCLAIMER, "faces_seen_briefly": brief,
+                "frames": {"sampled": info["sampled"], "faces_per_frame": info["faces_per_frame"]}}
+        if not people:
+            return to_jsonable({**base, "status": "abstained", "verdict": None, "score": None, "faces": [],
+                                "reliability": {"level": "none", "reasons": [f"no face was found in at least {MIN_CROPS} of {info['sampled']} sampled frames"]},
+                                "warnings": ["No reliable face track, so the engine does not give a verdict."]})
+        top = max(range(len(people)), key=lambda i: people[i]["score"])
+        warnings = []
+        if len(people) > 1:
+            warnings.append(f"{len(people)} people were analysed separately. With several real faces in a video, the chance that at least one "
+                            "of them scores high by mistake is larger than for a single face.")
+        if brief:
+            warnings.append(f"{brief} face(s) appeared in fewer than {MIN_CROPS} of the {info['sampled']} sampled frames and were not judged.")
+        m = people[top]
+        return to_jsonable({**base, "status": "ok", "faces": people, "most_suspicious": m["face"]["person"], "verdict": m["verdict"],
+                            "score": m["score"], "band": m["band"], "reliability": m["reliability"], "warnings": warnings})
 
 
 def format_report(r: dict) -> str:

@@ -14,14 +14,19 @@ button{background:var(--teal);color:#fff;border:0;border-radius:8px;padding:10px
 .warn{border-left:4px solid var(--amber);padding:6px 12px;margin:8px 0;background:rgba(201,138,11,.1);border-radius:4px}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600}
 canvas{width:100%;height:90px}.small{color:var(--muted);font-size:.88rem}.hidden{display:none}
+.person{background:transparent;color:var(--ink);border:1px solid var(--line);padding:6px 10px;min-width:96px;text-align:center}
 </style></head><body><main>
 <h1>Multi-cue deepfake detection</h1>
 <p class="sub">Research prototype. Upload a short video with a visible face, or try a sample. Everything runs on this computer; no internet is needed.</p>
 <div class="card"><div id="drop" class="drop">Drop a video here or click to choose<br><span class="small">mp4, avi, mov, mkv, webm</span><input id="file" type="file" accept="video/*" class="hidden"></div>
-<div class="row" style="margin-top:12px"><label><input id="pulse" type="checkbox"> also analyse the pulse (slower)</label><button id="go" disabled>Analyse</button><span id="fname" class="small"></span></div></div>
+<div class="row" style="margin-top:12px"><label><input id="pulse" type="checkbox"> also analyse the pulse (slower)</label><label id="facesbox" class="hidden"><input id="faces" type="checkbox"> check every person (beta)</label><button id="go" disabled>Analyse</button><span id="fname" class="small"></span></div></div>
 <div id="samplecard" class="card hidden"><b>Try a sample</b><div class="small" style="margin-bottom:8px">Clips kept on this computer. The known label is shown after the analysis.</div><div id="samples" class="row"></div><video id="preview" class="hidden" controls muted preload="metadata" style="width:100%;max-height:260px;margin-top:10px;border-radius:8px"></video><div id="prevnote" class="small hidden" style="margin-top:8px">Preview not available for this clip; the analysis is not affected.</div></div>
+<div id="camcard" class="card hidden"><b>Try it on yourself</b><div class="small" style="margin-bottom:8px">Records 5 seconds from this laptop's camera. The recording stays on this laptop and is deleted after the analysis.</div>
+<div class="row"><button id="camgo">Record 5 seconds</button><span id="camstate" class="small"></span></div>
+<video id="cam" class="hidden" muted playsinline style="width:100%;max-height:260px;margin-top:10px;border-radius:8px;transform:scaleX(-1)"></video></div>
 <div id="busy" class="card hidden">Analysing... usually a few seconds; the pulse step takes longer.</div>
 <div id="out" class="hidden">
+ <div id="peoplecard" class="card hidden"><b>People in this video</b><div id="people" class="row" style="margin:8px 0"></div><div class="small" id="peoplenote"></div></div>
  <div class="card"><div class="row"><span id="verdict" class="big"></span><span id="rel" class="tag"></span></div>
   <div id="reading" style="margin:8px 0"></div><div id="known" class="small hidden" style="margin:6px 0"></div>
   <div class="bar"><i id="scorebar"></i><b id="thr"></b></div><div class="small" id="scoretxt"></div><div id="warns"></div></div>
@@ -42,11 +47,28 @@ function pick(f){if(!f)return;file=f;$('fname').textContent=f.name;$('go').disab
 $('go').onclick=async()=>{
  $('out').classList.add('hidden');$('known').classList.add('hidden');$('preview').classList.add('hidden');$('prevnote').classList.add('hidden');$('busy').classList.remove('hidden');$('go').disabled=true;
  const fd=new FormData();fd.append('file',file);
- try{const r=await fetch('/analyze?explain=true&pulse='+$('pulse').checked,{method:'POST',body:fd});
-  const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);show(j)}
+ try{const r=await fetch('/analyze?explain=true'+facesQ()+'&pulse='+$('pulse').checked,{method:'POST',body:fd});
+  const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);render(j)}
  catch(e){alert('Error: '+e.message)}
  $('busy').classList.add('hidden');$('go').disabled=false};
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const facesQ=()=>(!$('facesbox').classList.contains('hidden')&&$('faces').checked)?'&faces=true':'';
+const BN={high:'High score',uncertain:'Middle score',low:'Low score'};
+function render(j){                                   // a single-face result, or one result per person
+ if(j.mode!=='multi_face'){$('peoplecard').classList.add('hidden');show(j);return}
+ if(j.status!=='ok'){$('peoplecard').classList.add('hidden');show(Object.assign({},j,{frames:{sampled:j.frames.sampled,face_found:0}}));return}
+ const pc=$('people');pc.innerHTML='';
+ j.faces.forEach((f,i)=>{const b=document.createElement('button');b.className='person';
+  const img=document.createElement('img');img.src=f.face.thumbnail;img.alt='person '+f.face.person;img.style.cssText='width:56px;height:56px;border-radius:8px;display:block;margin:0 auto 4px';
+  b.appendChild(img);b.appendChild(document.createTextNode('Person '+f.face.person));
+  const sm=document.createElement('div');sm.className='small';sm.textContent=(f.band?BN[f.band.name]:f.verdict)+', '+f.score.toFixed(2);b.appendChild(sm);
+  b.onclick=()=>showPerson(j,i);pc.appendChild(b)});
+ $('peoplenote').textContent=j.faces.length+(j.faces.length===1?' person':' people')+' checked separately'+(j.faces_seen_briefly?'; '+j.faces_seen_briefly+' more seen too briefly to judge':'')+
+  '. The video\'s verdict comes from the most suspicious person. Click a person to see their details.';
+ $('peoplecard').classList.remove('hidden');showPerson(j,j.most_suspicious-1)}
+function showPerson(j,i){const f=j.faces[i];show(Object.assign({},f,{warnings:[...(j.warnings||[]),...(f.warnings||[])]}));
+ $('verdict').textContent='Person '+f.face.person+': '+$('verdict').textContent+(j.faces.length>1&&f.face.person===j.most_suspicious?' (most suspicious)':'');
+ [...$('people').children].forEach((c,k)=>{c.style.outline=k===i?'2px solid '+css('--teal'):'none'})}
 function show(r){
  $('out').classList.remove('hidden');
  const ok=r.status==='ok';
@@ -91,7 +113,7 @@ async function loadSamples(){try{const j=await(await fetch('/api/samples')).json
  j.samples.forEach(s=>{const b=document.createElement('button');b.textContent=s.title||s.name;b.onclick=()=>runSample(s);$('samples').appendChild(b)})}catch(e){}}
 async function runSample(s){$('out').classList.add('hidden');$('known').classList.add('hidden');$('prevnote').classList.add('hidden');const v=$('preview');v.onerror=()=>{v.classList.add('hidden');$('prevnote').classList.remove('hidden');if(!$('out').classList.contains('hidden'))$('out').scrollIntoView({block:'start'})};v.src='/sample/'+encodeURIComponent(s.name);v.classList.remove('hidden');
  $('busy').classList.remove('hidden');
- try{const r=await fetch('/analyze_sample?explain=true&name='+encodeURIComponent(s.name)+'&pulse='+$('pulse').checked,{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);show(j);
+ try{const r=await fetch('/analyze_sample?explain=true'+facesQ()+'&name='+encodeURIComponent(s.name)+'&pulse='+$('pulse').checked,{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);render(j);
   if(j.sample&&j.sample.label&&j.sample.label!=='unknown'){const k=$('known');k.textContent='Known label: '+(j.sample.label_text||j.sample.label)+(j.sample.note?'. '+j.sample.note:'');k.classList.remove('hidden')}}
  catch(e){alert('Error: '+e.message)}
  $('busy').classList.add('hidden')}
@@ -106,6 +128,24 @@ function drawChart(c){const[x,w,h]=setup($('refchart'));const n=c.labels.length,
  x.strokeStyle=css('--teal');x.lineWidth=2.5;x.beginPath();c.snr.forEach((v,i)=>{i?x.lineTo(px(i),py(v)):x.moveTo(px(i),py(v))});x.stroke();
  x.fillStyle=css('--teal');c.snr.forEach((v,i)=>{x.beginPath();x.arc(px(i),py(v),3.5,0,7);x.fill()});
  x.fillStyle=css('--muted');c.labels.forEach((t,i)=>x.fillText(t,px(i)-8,h-4));}
+async function recordCam(){const b=$('camgo'),st=$('camstate'),v=$('cam');
+ if(!navigator.mediaDevices||!window.MediaRecorder){st.textContent='This browser cannot record from the camera.';return}
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false})}catch(e){st.textContent='No camera found, or permission was refused.';return}
+ b.disabled=true;['out','known','preview','prevnote'].forEach(i=>$(i).classList.add('hidden'));
+ v.srcObject=stream;v.classList.remove('hidden');await v.play().catch(()=>{});
+ const chunks=[],rec=new MediaRecorder(stream);rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ const done=new Promise(r=>rec.onstop=r);rec.start();
+ for(let s=5;s>0;s--){st.textContent='Recording... '+s;await new Promise(r=>setTimeout(r,1000))}
+ rec.stop();await done;stream.getTracks().forEach(t=>t.stop());v.srcObject=null;v.classList.add('hidden');st.textContent='';
+ $('busy').classList.remove('hidden');
+ try{const fd=new FormData();fd.append('file',new Blob(chunks,{type:'video/webm'}),'webcam.webm');
+  const r=await fetch('/analyze?explain=true&webcam=true'+facesQ()+'&pulse=false',{method:'POST',body:fd});const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);render(j);
+  const k=$('known');k.textContent='Known label: real (recorded live just now). A high score here would be a false alarm.';k.classList.remove('hidden')}
+ catch(e){alert('Error: '+e.message)}
+ $('busy').classList.add('hidden');b.disabled=false}
+$('camgo').onclick=recordCam;
+if(new URLSearchParams(location.search).has('webcam'))$('camcard').classList.remove('hidden');
+if(new URLSearchParams(location.search).has('faces'))$('facesbox').classList.remove('hidden');   // multi-person mode: hidden unless opened as /?faces   // hidden unless opened as /?webcam
 loadSamples();loadRef();
 function setup(c){const d=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.scale(d,d);x.clearRect(0,0,w,h);return[x,w,h]}
 function bars(c,v){const[x,w,h]=setup(c);if(!v.length)return;const bw=w/v.length;

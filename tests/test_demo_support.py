@@ -146,3 +146,43 @@ def test_sample_set_records_where_each_label_comes_from(tmp_path, monkeypatch):
     assert by["celebdf_fake_high"]["label_text"] == "fake (from the Celeb-DF dataset)"
     assert by["own_clip"]["label_text"] == "real (recorded by us)"
     assert by["tiny_clip"]["label_text"].startswith("believed fake") and "not verified" in by["tiny_clip"]["label_text"]
+
+
+def _webm(tmp_path):
+    """A WebM clip like a browser recording (VP9 or VP8, no audio)."""
+    import shutil
+    import subprocess
+    src = tmp_path / "src.mp4"
+    _mp4v_clip(src, n=20)
+    for codec in ("libvpx-vp9", "libvpx"):
+        out = tmp_path / "rec.webm"
+        r = subprocess.run([shutil.which("ffmpeg"), "-y", "-v", "error", "-i", str(src), "-c:v", codec, "-an", str(out)], capture_output=True)
+        if r.returncode == 0 and out.exists():
+            return out
+    pytest.skip("this ffmpeg has no WebM encoder")
+
+
+@pytest.mark.skipif(__import__("shutil").which("ffmpeg") is None, reason="needs ffmpeg")
+def test_webcam_recording_is_converted_to_readable_h264(tmp_path):
+    import subprocess
+    import cv2
+    from engine.demo_support import transcode_recording
+    out = tmp_path / "rec.mp4"
+    transcode_recording(_webm(tmp_path), out)
+    info = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt,r_frame_rate", "-of", "csv=p=0", str(out)],
+                          capture_output=True, text=True).stdout.strip()
+    assert info == "h264,yuv420p,30/1"
+    cap = cv2.VideoCapture(str(out))
+    assert cap.get(cv2.CAP_PROP_FRAME_COUNT) > 0 and cap.read()[0]
+    cap.release()
+    with pytest.raises(RuntimeError, match="could not convert"):
+        bad = tmp_path / "bad.webm"
+        bad.write_bytes(b"not a video")
+        transcode_recording(bad, tmp_path / "bad.mp4")
+
+
+def test_webcam_conversion_explains_a_missing_ffmpeg(tmp_path, monkeypatch):
+    import engine.demo_support as ds
+    monkeypatch.setattr(ds.shutil, "which", lambda name: None)
+    with pytest.raises(RuntimeError, match="ffmpeg is not installed"):
+        ds.transcode_recording(tmp_path / "x.webm", tmp_path / "x.mp4")

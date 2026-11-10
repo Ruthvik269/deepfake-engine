@@ -42,7 +42,7 @@ class FaceROIExtractor:
     otherwise the newer Tasks API, which needs a face_landmarker.task model file
     (see README for the download link)."""
 
-    def __init__(self, rois: dict[str, list[int]] | None = None, model_path: str | None = None, image_mode: bool = False):
+    def __init__(self, rois: dict[str, list[int]] | None = None, model_path: str | None = None, image_mode: bool = False, max_faces: int = 1):
         import os
         import mediapipe as mp  # imported lazily so signal code works without it
 
@@ -51,10 +51,11 @@ class FaceROIExtractor:
         self.roi_names = list(self.rois)
         self._t_ms = 0
         self.image_mode = image_mode      # True: every frame is detected on its own (for sparse, non-consecutive frames); False: tracks across consecutive frames
+        self.max_faces = max(1, int(max_faces))  # 1 (default) keeps the original single-face behaviour exactly
         self.legacy = hasattr(mp, "solutions") and hasattr(mp.solutions, "face_mesh")
         if self.legacy:
             self.mesh = mp.solutions.face_mesh.FaceMesh(
-                static_image_mode=image_mode, max_num_faces=1, refine_landmarks=True,
+                static_image_mode=image_mode, max_num_faces=self.max_faces, refine_landmarks=True,
                 min_detection_confidence=0.5, min_tracking_confidence=0.5,
             )
         else:
@@ -68,15 +69,29 @@ class FaceROIExtractor:
                     "model file - see README ('Face model') for the download link.")
             opts = vision.FaceLandmarkerOptions(
                 base_options=mp_python.BaseOptions(model_asset_path=model_path),
-                running_mode=vision.RunningMode.IMAGE if image_mode else vision.RunningMode.VIDEO, num_faces=1)
+                running_mode=vision.RunningMode.IMAGE if image_mode else vision.RunningMode.VIDEO, num_faces=self.max_faces)
             self.mesh = vision.FaceLandmarker.create_from_options(opts)
 
-    def landmarks(self, frame_bgr: np.ndarray, fps: float = 30.0) -> np.ndarray | None:
+    def close(self) -> None:
+        """Release the MediaPipe model now. Left to interpreter exit, MediaPipe's clean-up can wait forever on a worker thread
+        that is already shutting down, so short-lived extractors (tests, scripts) should be closed or used in a `with` block."""
+        mesh, self.mesh = getattr(self, "mesh", None), None
+        if mesh is not None:
+            mesh.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def all_landmarks(self, frame_bgr: np.ndarray, fps: float = 30.0) -> list[np.ndarray]:
+        """Every face found in the frame (up to max_faces), each as (N, 2) pixel points, in the detector's order."""
         H, W = frame_bgr.shape[:2]
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         if self.legacy:
             res = self.mesh.process(rgb)
-            lm = res.multi_face_landmarks[0].landmark if res.multi_face_landmarks else None
+            faces = [f.landmark for f in res.multi_face_landmarks] if res.multi_face_landmarks else []
         else:
             img = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
             if self.image_mode:                               # independent frames: detect each one, no tracking state
@@ -84,10 +99,13 @@ class FaceROIExtractor:
             else:                                             # consecutive frames: timestamps must increase
                 self._t_ms += max(1, int(round(1000.0 / fps)))
                 res = self.mesh.detect_for_video(img, self._t_ms)
-            lm = res.face_landmarks[0] if res.face_landmarks else None
-        if lm is None:
-            return None
-        return np.array([[p.x * W, p.y * H] for p in lm])
+            faces = list(res.face_landmarks) if res.face_landmarks else []
+        return [np.array([[p.x * W, p.y * H] for p in lm]) for lm in faces]
+
+    def landmarks(self, frame_bgr: np.ndarray, fps: float = 30.0) -> np.ndarray | None:
+        """The first face found (with max_faces=1, the only one), as before."""
+        faces = self.all_landmarks(frame_bgr, fps)
+        return faces[0] if faces else None
 
     def process_frame(self, frame_bgr: np.ndarray, fps: float = 30.0):
         lm = self.landmarks(frame_bgr, fps)

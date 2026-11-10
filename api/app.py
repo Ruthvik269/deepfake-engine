@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from engine.demo_support import ALLOWED, list_samples, load_reference, preview_for, sample_path
+from engine.demo_support import ALLOWED, list_samples, load_reference, preview_for, sample_path, transcode_recording
 
 _engine = None
 
@@ -73,10 +73,10 @@ def sample_file(name: str):
 
 
 @app.post("/analyze_sample")
-def analyze_sample(name: str, pulse: bool = False, explain: bool = False, engine=Depends(get_engine)):
+def analyze_sample(name: str, pulse: bool = False, explain: bool = False, faces: bool = False, engine=Depends(get_engine)):
     path = _sample_or_error(name)
     try:
-        result = engine.analyze(str(path), with_pulse=pulse, explain=explain)
+        result = engine.analyze_faces(str(path), explain=explain) if faces else engine.analyze(str(path), with_pulse=pulse, explain=explain)
     except IOError as e:
         raise HTTPException(422, f"could not read this video: {e}")
     result["sample"] = next((x for x in list_samples(samples_dir()) if x["name"] == name), None)
@@ -84,7 +84,9 @@ def analyze_sample(name: str, pulse: bool = False, explain: bool = False, engine
 
 
 @app.post("/analyze")
-def analyze(file: UploadFile = File(...), pulse: bool = True, explain: bool = False, engine=Depends(get_engine)):
+def analyze(file: UploadFile = File(...), pulse: bool = True, explain: bool = False, webcam: bool = False, faces: bool = False,
+            engine=Depends(get_engine)):
+    """webcam=true: a recording made in the page; it is converted to H.264 (CRF 23, constant frame rate) first, and both files are deleted afterwards."""
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED:
         raise HTTPException(400, f"unsupported file type {suffix!r}; use one of {sorted(ALLOWED)}")
@@ -98,10 +100,21 @@ def analyze(file: UploadFile = File(...), pulse: bool = True, explain: bool = Fa
                 raise HTTPException(413, f"file larger than {limit // (1024 * 1024)} MB")
             tmp.write(chunk)
         tmp.close()
+        path = tmp.name
+        if webcam:
+            path = tmp.name + ".mp4"
+            try:
+                transcode_recording(tmp.name, path)
+            except RuntimeError as e:
+                raise HTTPException(422, str(e))
         try:
-            return engine.analyze(tmp.name, with_pulse=pulse, explain=explain)
+            result = engine.analyze_faces(path, explain=explain) if faces else engine.analyze(path, with_pulse=pulse, explain=explain)
         except IOError as e:
             raise HTTPException(422, f"could not read this video: {e}")
+        if webcam:
+            result["recording"] = {"note": "Recorded on this laptop just now and deleted after the analysis."}
+        return result
     finally:
         tmp.close()
         os.unlink(tmp.name)
+        Path(tmp.name + ".mp4").unlink(missing_ok=True)

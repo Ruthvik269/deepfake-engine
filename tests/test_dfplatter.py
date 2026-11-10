@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -24,7 +26,8 @@ def test_scan_reads_set_a_and_real_videos_only(tmp_path):
     assert int((df.label == 0).sum()) == 4 and int((df.label == 1).sum()) == 3          # Set B, real_SetB and the text file are left out
     f = df[df.path.str.endswith("101_102.mp4")].iloc[0]
     assert (f.label, f.set, f.method, f.resolution, f.gender, f.group) == (1, "SetA", "fsgan", "HR", "female", "101")
-    r = df[df.path.str.replace("\\\\", "/").str.endswith("LR/female/101.mp4")].iloc[0]
+    posix = df.path.map(lambda p: Path(p).as_posix())                                  # compare paths the same way on Windows and Linux
+    r = df[posix.str.endswith("LR/female/101.mp4")].iloc[0]
     assert (r.label, r.set, r.method, r.resolution, r.group) == (0, "real", "real", "LR", "101")   # same group as the fakes built on video 101
     assert set(df[df.label == 1].method) == {"fsgan", "faceshifter"}
     hr = scan_dfplatter(tmp_path, resolutions=("HR",))

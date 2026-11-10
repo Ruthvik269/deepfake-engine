@@ -14,7 +14,7 @@ from test_engine_bundle import bundle_dir, make_cache, make_video  # noqa: F401 
 def client(bundle_dir):  # noqa: F811
     pts = np.array([[100, 70], [220, 190]], float)
     eng = Engine(bundle_dir, cnn_scorer=lambda lv, c: np.full(len(c), 0.9), landmark_fn=lambda f: pts, pulse_fn=lambda p: {"usable": False, "note": "stub"},
-                 cam_fn=lambda lv, c: np.ones((len(c), c.shape[1], c.shape[2])))
+                 cam_fn=lambda lv, c: np.ones((len(c), c.shape[1], c.shape[2])), multi_landmark_fn=lambda f: [pts])
     app.dependency_overrides[get_engine] = lambda: eng
     yield TestClient(app)
     app.dependency_overrides.clear()
@@ -85,3 +85,50 @@ def test_explain_flag_reaches_the_engine(client, tmp_path):
     plain = client.post("/analyze", files={"file": ("clip.avi", v.read_bytes(), "video/x-msvideo")}).json()
     heat = client.post("/analyze?explain=true", files={"file": ("clip.avi", v.read_bytes(), "video/x-msvideo")}).json()
     assert plain["explanation"] is None and len(heat["explanation"]["images"]) == 3
+
+
+@pytest.mark.skipif(__import__("shutil").which("ffmpeg") is None, reason="needs ffmpeg")
+def test_webcam_upload_is_converted_analysed_and_cleaned_up(client, tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    import tempfile
+    v = tmp_path / "v.avi"
+    make_video(v)
+    webm = tmp_path / "rec.webm"
+    subprocess.run([shutil.which("ffmpeg"), "-y", "-v", "error", "-i", str(v), "-c:v", "libvpx-vp9", "-an", str(webm)], check=True)
+    tmpdir = tmp_path / "t"
+    tmpdir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmpdir))
+    r = client.post("/analyze?webcam=true&explain=true&pulse=false", files={"file": ("webcam.webm", webm.read_bytes(), "video/webm")})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["status"] == "ok" and "deleted" in j["recording"]["note"]
+    assert list(tmpdir.iterdir()) == []                                              # the recording and its converted copy are both gone
+    bad = client.post("/analyze?webcam=true", files={"file": ("webcam.webm", b"not a video", "video/webm")})
+    assert bad.status_code == 422 and "convert" in bad.json()["detail"] and list(tmpdir.iterdir()) == []
+
+
+def test_webcam_card_is_hidden_unless_asked_for(client):
+    page = client.get("/").text
+    assert 'id="camcard" class="card hidden"' in page and "has('webcam')" in page
+
+
+def test_faces_option_returns_one_result_per_person(client, tmp_path, monkeypatch):
+    import json
+    v = tmp_path / "v.avi"
+    make_video(v)
+    single = client.post("/analyze", files={"file": ("clip.avi", v.read_bytes(), "video/x-msvideo")}).json()
+    multi = client.post("/analyze?faces=true&explain=true", files={"file": ("clip.avi", v.read_bytes(), "video/x-msvideo")}).json()
+    assert "mode" not in single and multi["mode"] == "multi_face" and len(multi["faces"]) == 1 and multi["most_suspicious"] == 1
+    assert multi["faces"][0]["score"] == single["score"] and multi["faces"][0]["face"]["thumbnail"].startswith("data:image/jpeg")
+    d = tmp_path / "samples"
+    d.mkdir()
+    (d / "a.avi").write_bytes(v.read_bytes())
+    monkeypatch.setenv("SAMPLES_DIR", str(d))
+    r = client.post("/analyze_sample?name=a.avi&faces=true").json()
+    assert r["mode"] == "multi_face" and r["sample"]["name"] == "a.avi"
+
+
+def test_people_view_is_hidden_unless_asked_for(client):
+    page = client.get("/").text
+    assert '<label id="facesbox" class="hidden">' in page and "has('faces')" in page and 'id="peoplecard" class="card hidden"' in page

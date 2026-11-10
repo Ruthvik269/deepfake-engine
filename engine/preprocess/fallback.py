@@ -24,8 +24,7 @@ def cascade_candidates(explicit=None) -> list[str]:
     return c
 
 
-def haar_detector(min_size: int = 24, cascade_path=None):
-    """OpenCV's frontal-face cascade. Returns detect(frame_bgr) -> (x, y, w, h) of the largest face, or None."""
+def _load_cascade(cascade_path=None):
     tried, casc = [], None
     for path in cascade_candidates(cascade_path):
         if not os.path.isfile(path):
@@ -39,6 +38,23 @@ def haar_detector(min_size: int = 24, cascade_path=None):
         break
     if casc is None:
         raise RuntimeError("OpenCV's frontal-face cascade file could not be loaded. Tried: " + "; ".join(tried))
+    return casc
+
+
+def haar_detector_all(min_size: int = 24, cascade_path=None):
+    """OpenCV's frontal-face cascade. Returns detect(frame_bgr) -> list of (x, y, w, h), every face it finds (largest first)."""
+    casc = _load_cascade(cascade_path)
+
+    def detect(frame):
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        faces = casc.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(min_size, min_size))
+        return sorted((tuple(int(v) for v in b) for b in faces), key=lambda b: -b[2] * b[3])
+    return detect
+
+
+def haar_detector(min_size: int = 24, cascade_path=None):
+    """OpenCV's frontal-face cascade. Returns detect(frame_bgr) -> (x, y, w, h) of the largest face, or None."""
+    casc = _load_cascade(cascade_path)
 
     def detect(frame):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)

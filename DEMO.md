@@ -41,3 +41,5 @@ Timing: most clips take one to three seconds. DeepFakeDetection clips take 8 to 
 | Very slow | Close other programs; check the GPU with `nvidia-smi`. The demo also works on the CPU, only slower. |
 | Laptop goes to sleep | Power settings: never sleep while plugged in. |
 | Nothing works | Play the screen recording; show `samples\rehearsal.txt` and the reference panel numbers from the README. |
+
+The page also has a live webcam test, hidden because lighting and webcam quality make it unpredictable on stage. Open http://127.0.0.1:8000/?webcam to show it (for testing only).
