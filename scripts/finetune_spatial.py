@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--smoke", action="store_true", help="tiny run to check that everything works")
     ap.add_argument("--memmap", default=None, help="keep the training crops in a file in this folder instead of in RAM (for the full dataset)")
+    ap.add_argument("--fresh", action="store_true", help="ignore an unfinished run's checkpoint and train from the beginning")
     a = ap.parse_args()
     if a.smoke:
         a.epochs, a.batch, maxv = 1, 8, 12
@@ -43,14 +44,24 @@ def main():
     Xte, mte = load_split_crops(a.root, a.compression, a.cache, ["test"], maxv)
     print(f"crops: train {len(Xtr)}, val {len(Xva)}, test {len(Xte)}  "
           f"(train real/fake videos: {mtr[mtr.label == 0].uid.nunique()}/{mtr[mtr.label == 1].uid.nunique()})")
-    model, dev, hist = fine_tune(Xtr, mtr, Xva, mva, a.epochs, a.batch, a.lr)
+    import os
+    import torch
+    out = Path(a.cache)
+    (out / "models").mkdir(parents=True, exist_ok=True)
+    tag = "_smoke" if a.smoke else ""                        # a smoke run never overwrites the real weights or predictions
+    ck = out / "models" / f"resnet18_{label}{tag}.ckpt"       # training state after every epoch: an interrupted run continues from it
+    if a.fresh:
+        ck.unlink(missing_ok=True)
+    model, dev, hist = fine_tune(Xtr, mtr, Xva, mva, a.epochs, a.batch, a.lr, checkpoint=ck)
+    wpath = out / "models" / f"resnet18_{label}{tag}.pt"
+    torch.save(model.state_dict(), str(wpath) + ".partial")   # the weights are safe as soon as training ends
+    os.replace(str(wpath) + ".partial", wpath)
     print(f"\ndevice: {dev}")
     vv, vt = video_table(mva, predict(model, Xva, dev)), video_table(mte, predict(model, Xte, dev))
     print(f"best-epoch validation video AUC: {video_auc(vv):.3f}")
     print(f"test video AUC:                  {video_auc(vt):.3f}   ({(vt.label == 0).sum()} real, {(vt.label == 1).sum()} fake videos)")
     print("test AUC real vs each method:", {k: round(v, 3) for k, v in auc_by_method(vt).items()})
 
-    out = Path(a.cache); (out / "models").mkdir(parents=True, exist_ok=True)
     allv = pd.concat([vv, vt]); allv["trained_on"] = label; allv["evaluated_on"] = a.compression
     preds = [allv]
     for ev in a.eval_compression:
@@ -62,9 +73,8 @@ def main():
         print(f"evaluated at {ev}: AUC {r['auc_b']:.3f} ({r['lo_b']:.3f} to {r['hi_b']:.3f})")
         ve["trained_on"], ve["evaluated_on"] = label, ev
         preds.append(ve)
-    pd.concat(preds).to_csv(out / f"finetune_preds_{label}.csv", index=False)
-    import torch
-    torch.save(model.state_dict(), out / "models" / f"resnet18_{label}.pt")
+    pd.concat(preds).to_csv(out / f"finetune_preds_{label}{tag}.csv", index=False)
+    ck.unlink(missing_ok=True)                               # everything is saved: the checkpoint is no longer needed
     print(f"\nsaved predictions and weights under {out}")
     print("Read validation more than the small test split.")
 

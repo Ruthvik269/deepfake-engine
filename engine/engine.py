@@ -108,12 +108,10 @@ class Engine:
 
     def _model(self, level: str):
         import torch
-        import torch.nn as nn
-        from torchvision import models
+        from engine.training.finetune import build_classifier
         if level not in self._models:
             dev = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
-            m = models.resnet18(weights=None)
-            m.fc = nn.Linear(512, 1)
+            m = build_classifier(self.bundle.arch, pretrained=False)          # the network the bundle's weights belong to; no download
             m.load_state_dict(torch.load(self.bundle.cnn_path(level), map_location=dev))
             self._models[level] = (m.to(dev).eval(), dev)
         return self._models[level]

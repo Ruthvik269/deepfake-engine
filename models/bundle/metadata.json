@@ -3,22 +3,23 @@
     "c23",
     "c40"
   ],
+  "arch": "efficientnet_b0",
   "reference": {
     "c23": {
-      "auc_val": 0.9876476906552095,
-      "auc_test": 0.987681755829904,
-      "balanced_accuracy_test": 0.9444444444444444,
-      "true_positive_rate_test": 0.9037037037037037,
-      "false_positive_rate_test": 0.014814814814814815,
+      "auc_val": 0.9919865453106449,
+      "auc_test": 0.9902331961591221,
+      "balanced_accuracy_test": 0.9574074074074074,
+      "true_positive_rate_test": 0.9444444444444444,
+      "false_positive_rate_test": 0.02962962962962963,
       "n_real_test": 135,
       "n_fake_test": 540
     },
     "c40": {
-      "auc_val": 0.9299423370456215,
-      "auc_test": 0.9003996869584661,
-      "balanced_accuracy_test": 0.8064313265135,
-      "true_positive_rate_test": 0.7471910112359551,
-      "false_positive_rate_test": 0.13432835820895522,
+      "auc_val": 0.9282887670303579,
+      "auc_test": 0.9162194644753758,
+      "balanced_accuracy_test": 0.8327743305942199,
+      "true_positive_rate_test": 0.8670411985018727,
+      "false_positive_rate_test": 0.20149253731343283,
       "n_real_test": 134,
       "n_fake_test": 534
     }

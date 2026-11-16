@@ -56,6 +56,11 @@ class Bundle:
             raise FileNotFoundError(f"{f} not found; build it with scripts/build_bundle.py")
         return cls(joblib.load(f), directory)
 
+    @property
+    def arch(self) -> str:
+        """The network the CNN weights belong to. Bundles built before this was recorded are ResNet-18."""
+        return self.d.get("arch", "resnet18")
+
     def cnn_path(self, level: str) -> Path:
         return self.dir / self.d["cnn_files"][level]
 

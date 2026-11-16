@@ -172,10 +172,35 @@ def predict(model, X: np.ndarray, device: str, batch: int = 64) -> np.ndarray:
     return np.concatenate(out)
 
 
+ARCHS = ("resnet18", "resnet50", "efficientnet_b0")
+
+
+def build_classifier(arch: str = "resnet18", pretrained: bool = True):
+    """An ImageNet network with a single-logit real/fake head. resnet18 is the project's model; the others are baselines."""
+    import torch.nn as nn
+    from torchvision import models
+    if arch == "resnet18":
+        m = models.resnet18(weights=models.ResNet18_Weights.DEFAULT if pretrained else None)
+        m.fc = nn.Linear(512, 1)
+    elif arch == "resnet50":
+        m = models.resnet50(weights=models.ResNet50_Weights.DEFAULT if pretrained else None)
+        m.fc = nn.Linear(2048, 1)
+    elif arch == "efficientnet_b0":
+        m = models.efficientnet_b0(weights=models.EfficientNet_B0_Weights.DEFAULT if pretrained else None)
+        m.classifier[1] = nn.Linear(1280, 1)
+    else:
+        raise ValueError(f"unknown architecture '{arch}'; choose from {ARCHS}")
+    return m
+
+
 def fine_tune(Xtr, mtr, Xva, mva, epochs: int = 4, batch: int = 32, lr: float = 1e-4, device: str | None = None,
-              pretrained: bool = True, seed: int = 0, augment=None, log=print):
-    """Fine-tune ResNet-18 (ImageNet weights) as a real/fake classifier. Keeps the epoch with the best
-    validation video-level AUC. Returns (model with best weights, device, history)."""
+              pretrained: bool = True, seed: int = 0, augment=None, log=print, arch: str = "resnet18", checkpoint=None):
+    """Fine-tune an ImageNet network (ResNet-18 unless `arch` says otherwise) as a real/fake classifier. Keeps the epoch with the
+    best validation video-level AUC. Returns (model with best weights, device, history).
+
+    checkpoint: a file path. The full training state is saved there after every epoch, and a later call with the same model, data
+    size and settings continues after the last finished epoch (also when all epochs were done but the caller never saved the result).
+    The caller should delete the file once it has saved the final weights."""
     import torch
     import torch.nn as nn
     from torchvision import models
@@ -187,8 +212,7 @@ def fine_tune(Xtr, mtr, Xva, mva, epochs: int = 4, batch: int = 32, lr: float = 
     dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
     if dev == "cpu":
         log("WARNING: training on CPU will be slow; install the CUDA build of PyTorch to use your GPU")
-    model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT if pretrained else None)
-    model.fc = nn.Linear(512, 1)
+    model = build_classifier(arch, pretrained)
     model.to(dev)
     y = mtr.label.values.astype(np.float32)
     pos_weight = torch.tensor(float((y == 0).sum()) / max(float((y == 1).sum()), 1.0), device=dev)   # fakes are the majority
@@ -197,11 +221,32 @@ def fine_tune(Xtr, mtr, Xva, mva, epochs: int = 4, batch: int = 32, lr: float = 
     mean = torch.tensor(MEAN, device=dev).view(1, 3, 1, 1)
     std = torch.tensor(STD, device=dev).view(1, 3, 1, 1)
     best, best_state, history = -1.0, None, []
+    import os
     import time
+    start_ep = 1
+    ck_key = {"arch": arch, "n_train": int(len(Xtr)), "batch": int(batch), "lr": float(lr), "seed": int(seed)}
+    if checkpoint is not None and Path(checkpoint).exists():
+        try:
+            ck = torch.load(checkpoint, map_location="cpu", weights_only=False)   # RNG states must stay on the CPU; weights move to the GPU when loaded
+        except Exception as e:
+            ck = None
+            log(f"could not read the checkpoint {checkpoint} ({type(e).__name__}); starting from the beginning")
+        if ck is not None and ck.get("key") == ck_key:
+            model.load_state_dict(ck["model"])
+            opt.load_state_dict(ck["opt"])
+            best, best_state, history = ck["best"], ck["best_state"], ck["history"]
+            rng.bit_generator.state, arng.bit_generator.state = ck["rng"], ck["arng"]
+            torch.set_rng_state(ck["torch_rng"])
+            if dev == "cuda" and ck.get("cuda_rng") is not None:
+                torch.cuda.set_rng_state_all(ck["cuda_rng"])
+            start_ep = ck["epoch"] + 1
+            log(f"resuming from the checkpoint: {ck['epoch']} of {epochs} epochs already done (best validation AUC so far {best:.3f})")
+        elif ck is not None:
+            log("the checkpoint belongs to a different run (another model, data size or settings); starting from the beginning")
     nb = (len(Xtr) + batch - 1) // batch
     every = max(1, nb // 10)
     log(f"training on {len(Xtr)} crops: {nb} batches per epoch, {epochs} epochs")
-    for ep in range(1, epochs + 1):
+    for ep in range(start_ep, epochs + 1):
         model.train()
         perm, total = rng.permutation(len(Xtr)), 0.0
         t0 = time.time()
@@ -224,5 +269,12 @@ def fine_tune(Xtr, mtr, Xva, mva, epochs: int = 4, batch: int = 32, lr: float = 
         log(f"epoch {ep}/{epochs}: train loss {total / len(Xtr):.4f} | val video AUC {auc:.3f}")
         if auc > best:
             best, best_state = auc, {k: t.detach().cpu().clone() for k, t in model.state_dict().items()}
+        if checkpoint is not None:                          # written to a temporary file first, so a crash cannot leave a broken checkpoint
+            tmp = Path(str(checkpoint) + ".partial")
+            torch.save({"key": ck_key, "epoch": ep, "model": model.state_dict(), "opt": opt.state_dict(), "best": best, "best_state": best_state,
+                        "history": history, "rng": rng.bit_generator.state, "arng": arng.bit_generator.state, "torch_rng": torch.get_rng_state(),
+                        "cuda_rng": torch.cuda.get_rng_state_all() if dev == "cuda" else None}, tmp)
+            os.replace(tmp, checkpoint)
+            log(f"   checkpoint saved after epoch {ep} (stopping now loses nothing; run the same command to continue)")
     model.load_state_dict(best_state)
     return model, dev, history

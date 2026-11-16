@@ -15,15 +15,24 @@ LOW_NOTE = ("No heatmap: the score is low, so there is little evidence of manipu
             "because each map is scaled to its own strongest point, and that could be misread as a fake area.)")
 
 
+def cam_layer(model):
+    """The last convolutional block: layer4[-1] for a ResNet, features[-1] for an EfficientNet (both 7x7 for a 224 crop)."""
+    if hasattr(model, "layer4"):
+        return model.layer4[-1]
+    if hasattr(model, "features"):
+        return model.features[-1]
+    raise ValueError(f"no Grad-CAM layer known for {type(model).__name__}")
+
+
 def gradcam(model, crops: np.ndarray, device: str) -> np.ndarray:
-    """Grad-CAM maps (N, H, W) in [0, 1] for a ResNet with a one-logit head, taken at its last residual block (layer4)."""
+    """Grad-CAM maps (N, H, W) in [0, 1] for a one-logit network, taken at its last convolutional block (cam_layer)."""
     import torch
     from engine.branches.spatial import MEAN, STD
     from engine.training.finetune import _prep
     mean = torch.tensor(MEAN, device=device).view(1, 3, 1, 1)
     std = torch.tensor(STD, device=device).view(1, 3, 1, 1)
     store = {}
-    hook = model.layer4[-1].register_forward_hook(lambda m, i, o: store.__setitem__("a", o))
+    hook = cam_layer(model).register_forward_hook(lambda m, i, o: store.__setitem__("a", o))
     try:
         model.eval()
         with torch.enable_grad():

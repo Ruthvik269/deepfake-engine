@@ -78,6 +78,27 @@ def resume_command(argv, step: int) -> str:
     return " ".join(["python", "scripts/retrain_all.py"] + args + ["--from-step", str(step)])
 
 
+def build_arch_steps(arch="efficientnet_b0", out="models/bundle_v3", old_bundle="models/bundle", tag="effb0", batch=32,
+                     dfd_real=r"data\DFD\original_sequences", dfd_fake=r"data\DFD\manipulated_sequences",
+                     celebdf_list=r"data\Celeb-DF-v2\List_of_testing_videos.txt"):
+    """Steps that turn another network into a full engine bundle and test it like the current one: train it at both levels
+    (a level whose weights already exist is only re-scored), build the bundle in `out`, validate it on the full FaceForensics++
+    test split at both levels and on DeepFakeDetection and Celeb-DF. The demo's bundle is only read."""
+    if Path(out).resolve() == Path(old_bundle).resolve():
+        raise ValueError(f"the new bundle must not overwrite the demo's bundle ({old_bundle}); choose another --out")
+    preds = f"cache/baselines/{arch}_preds"
+    b = str(batch)
+    return [
+        (f"{tag}_c23", ["scripts/baseline_compare.py", "--arch", arch, "--compression", "c23", "--batch", b]),
+        (f"{tag}_c40", ["scripts/baseline_compare.py", "--arch", arch, "--compression", "c40", "--batch", b, "--external"]),
+        (f"build_bundle_{tag}", ["scripts/build_bundle.py", "--arch", arch, "--weights-dir", "cache/baselines", "--out", out]),
+        (f"validate_c23_{tag}", ["scripts/validate_engine.py", "--compression", "c23", "--bundle", out, "--offline-preds", preds]),
+        (f"validate_c40_{tag}", ["scripts/validate_engine.py", "--compression", "c40", "--bundle", out, "--offline-preds", preds]),
+        (f"external_dfd_{tag}", ["scripts/evaluate_external.py", "--name", f"dfd_{tag}", "--real", dfd_real, "--fake", dfd_fake, "--bundle", out]),
+        (f"external_celebdf_{tag}", ["scripts/evaluate_external.py", "--name", f"celebdf_{tag}", "--list", celebdf_list, "--bundle", out]),
+    ]
+
+
 def run(steps, start=1, dry=False, logdir="logs", python=None, argv=None):
     """Runs steps[start-1:], streaming output to the console and logs/<name>.log as it happens. Returns 0, or the failing step's exit code."""
     import os
@@ -119,14 +140,22 @@ def main():
     ap.add_argument("--memmap", default="cache/memmap")
     ap.add_argument("--tag", default="full")
     ap.add_argument("--celebdf-list", default=r"data\Celeb-DF-v2\List_of_testing_videos.txt")
+    ap.add_argument("--arch", default=None, help="another network (for example efficientnet_b0): train, bundle into --out and test it; see build_arch_steps")
+    ap.add_argument("--batch", type=int, default=32)
     a = ap.parse_args()
-    if a.full:
+    if a.arch:
+        out = a.out if a.out != "models/bundle_v2" else "models/bundle_v3"
+        steps = build_arch_steps(a.arch, out, "models/bundle", a.tag if a.tag != "full" else "effb0", a.batch, a.dfd_real, a.dfd_fake, a.celebdf_list)
+    elif a.full:
         steps = build_full_steps(a.epochs, a.out, "models/bundle", a.memmap, a.tag, a.dfd_real, a.dfd_fake, a.celebdf_list)
     else:
         steps = build_steps(a.epochs, a.dfd_real, a.dfd_fake, not a.skip_c40_extract, not a.skip_external)
     code = run(steps, a.from_step, a.dry_run)
     if code == 0 and not a.dry_run:
-        if a.full:
+        if a.arch:
+            print("\nAll steps finished. Paste the output of:  python scripts/compare_bundles.py"
+                  "\nThe demo still uses models/bundle until you decide to switch.")
+        elif a.full:
             print("\nAll steps finished. Paste the summaries of: finetune_c23, finetune_c40, build_bundle, the four validate_ steps and the two external_ steps."
                   "\nThe demo still uses models/bundle until you decide to switch.")
         else:

@@ -53,11 +53,15 @@ def _bands(val_scores, val_labels, test_scores, test_labels, low_p: float = 0.20
             "val_real_above_high": float((vs[vl == 0] >= high_p).mean()), "val_fake_below_low": float((vs[vl == 1] < low_p).mean())}
 
 
-def build_bundle(cache_dir, out_dir, levels=LEVELS) -> dict:
+def build_bundle(cache_dir, out_dir, levels=LEVELS, arch: str = "resnet18", preds_dir=None, weights=None) -> dict:
+    """arch: the network the weights belong to (stored in the bundle; the engine builds that network). preds_dir: where that
+    network's finetune_preds_<level>.csv files are (default: the cache). weights: level -> weight file (default:
+    <cache>/models/resnet18_<level>.pt). The quality, familiarity and frequency parts always come from the cache's frame features."""
     cache, out = Path(cache_dir), Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     ff = {lv: pd.read_csv(cache / f"frame_features_{lv}.csv", dtype={"uid": str}) for lv in levels}
-    preds = {lv: pd.read_csv(cache / f"finetune_preds_{lv}.csv", dtype={"uid": str}) for lv in levels}
+    pdir = Path(preds_dir) if preds_dir else cache
+    preds = {lv: pd.read_csv(pdir / f"finetune_preds_{lv}.csv", dtype={"uid": str}) for lv in levels}
 
     train = {lv: ff[lv][ff[lv].split == "train"] for lv in levels}
     X = np.vstack([train[lv][QUALITY_NAMES].values for lv in levels])
@@ -101,16 +105,16 @@ def build_bundle(cache_dir, out_dir, levels=LEVELS) -> dict:
 
     cnn_files = {}
     for lv in levels:
-        src = cache / "models" / f"resnet18_{lv}.pt"
+        src = Path(weights[lv]) if weights else cache / "models" / f"resnet18_{lv}.pt"
         shutil.copy(src, out / f"cnn_{lv}.pt")
         cnn_files[lv] = f"cnn_{lv}.pt"
 
-    meta = {"levels": list(levels), "reference": reference, "familiarity": {"limits": z_limits, "flagged_share_heldout": float(flagged)},
+    meta = {"levels": list(levels), "arch": arch, "reference": reference, "familiarity": {"limits": z_limits, "flagged_share_heldout": float(flagged)},
             "notes": ["Trained and evaluated on FaceForensics++ (Deepfakes, Face2Face, FaceSwap, NeuralTextures) only.",
                       "Calibration assumes equal real and fake priors; the score is a ranking aid, not a probability for your video.",
                       "Reference numbers come from the official test split (18 real videos per level), so they are uncertain."]}
     joblib.dump({"levels": list(levels), "quality_clf": quality_clf, "quality_cols": QUALITY_NAMES, "range_mean": range_mean,
                  "range_std": range_std, "level_stats": level_stats, "z_limits": z_limits, "freq_models": freq_models, "freq_cols": FREQ_NAMES, "calibrators": calibrators, "bands": bands, "crop_px_p10": crop_px_p10,
-                 "cnn_files": cnn_files, "meta": meta}, out / "bundle.joblib")
+                 "cnn_files": cnn_files, "arch": arch, "meta": meta}, out / "bundle.joblib")
     (out / "metadata.json").write_text(json.dumps(meta, indent=2))
     return meta

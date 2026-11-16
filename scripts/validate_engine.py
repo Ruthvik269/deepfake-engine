@@ -24,6 +24,7 @@ def main():
     ap.add_argument("--split", default="test", choices=["train", "val", "test"])
     ap.add_argument("--bundle", default="models/bundle")
     ap.add_argument("--cache", default="cache/ff")
+    ap.add_argument("--offline-preds", default=None, help="folder with the bundle network's finetune_preds_<level>.csv (default: --cache)")
     ap.add_argument("--limit-per-method", type=int, default=0)
     a = ap.parse_args()
     df = scan_videos(a.root, a.compression)
@@ -44,7 +45,7 @@ def main():
         rows.append(dict(uid=r.uid, label=r.label, method=r.method, status="ok", verdict=res["verdict"], raw=res["cues"]["cnn"]["raw_score"],
                          detected_level=res["quality"]["detected_level"], flagged=bool(res["quality"]["out_of_range"])))
     R = pd.DataFrame(rows)
-    off = pd.read_csv(f"{a.cache}/finetune_preds_{a.compression}.csv", dtype={"uid": str})
+    off = pd.read_csv(f"{a.offline_preds or a.cache}/finetune_preds_{a.compression}.csv", dtype={"uid": str})
     off = off[(off.trained_on == a.compression) & (off.evaluated_on == a.compression)]
     s = summarize(R, off, a.compression)
     print(f"\n{s['videos']} {a.split} videos at {a.compression} ({s['abstained']} abstained)")
