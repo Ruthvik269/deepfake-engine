@@ -1,9 +1,10 @@
 # PROJECT CONTEXT: Multi-Cue Deepfake Detection Engine
 
-Hand-over of a project built over a long chat with Claude (chat app, no access to the user's machine; code was delivered as
-`update-*.zip` files that the user extracted). **The user's local repo is the source of truth.** This file was written from the
+Hand-over of a project built over a long chat with Claude. Code was delivered as `update-*.zip` files that the user extracted; from
+16 Nov 2026 the chat could also read and write the project folder directly through the desktop app's link to the user's computer. **The user's local repo is the source of truth.** This file was written from the
 conversation, not from the repo: if the repo and this file disagree, trust the repo and tell the user.
-**Updated at the end of Phase 2 (9 November 2026).** Phase 1 content that still holds is kept; Phase 2 additions are marked "(Phase 2)".
+**Updated at the end of Phase 3 (16 November 2026).** Phase 1 and 2 content that still holds is kept; additions are marked "(Phase 2)" or "(Phase 3)".
+**The demo detector is now EfficientNet-B0 (bundle v3).** Older text that says ResNet-18 describes Phases 1-2.
 
 How to start: read this file fully, then do the "FIRST ACTIONS" in section 12.
 
@@ -18,11 +19,15 @@ uncompressed video (a controlled re-encoding study shows it is gone by H.264 CRF
 NOT improve detection. **Phase 2** retrained on the full FaceForensics++ dataset (in-domain AUC 0.967 -> 0.985 on the same full test split;
 c40 0.828 -> 0.897) and tried two generalisation ideas (frozen foundation features, self-blended-image training): none improved
 cross-dataset results (DeepFakeDetection about 0.87, Celeb-DF about 0.66-0.70). The demo was upgraded for a live, offline laptop demo
-(samples, reference panel, Grad-CAM heatmaps, launcher, readiness check, `DEMO.md`). The models in `models\bundle` are the Phase 2 models.
+(samples, reference panel, Grad-CAM heatmaps, launcher, readiness check, `DEMO.md`). **Phase 3** added equal-error rate and calibration
+error, an EfficientNet-B0 baseline (three training runs each: better than ResNet-18 on both unseen datasets in every run) and, after an
+engine-level comparison on the same videos, **switched the detector to EfficientNet-B0 (bundle v3)**: FF++ c23 0.989, c40 0.914,
+DeepFakeDetection 0.938, Celeb-DF 0.738 (ResNet-18 v2: 0.985, 0.897, 0.867, 0.658). It also added multi-face analysis (hidden in the demo),
+training checkpoints and a backup-laptop kit. `models\bundle` holds the v3 models.
 
 Title used in the college deck: "Multi-Cue Deepfake Detection: A Quality-Aware Video Analysis Engine". B.E. Final Year Project, 2026-27,
-Group 24, JSS Science and Technology University, Mysuru. **Phase 1 evaluation is completed. Phase 2: live demo from the user's laptop by the
-end of November 2026 (date not fixed yet).**
+Group 24, JSS Science and Technology University, Mysuru. **Phase 1 evaluation is completed. Phases 2-3 are built; the live demo from the
+user's laptop is due by the end of November 2026 (date not fixed yet). Feature freeze is in effect: bug fixes only until the demo.**
 Team: Raksha B R (01JST23UCS115); Rachamadugu Sai Ruthvik (01JST23UCS112, the person chatting); Simran Srinath (01JST23UCS143);
 Jai Shashidhar Prasad (01JST23UCS053). Guide: Prof. Raksha R (listed as first author on the paper).
 GitHub: github.com/Ruthvik269/deepfake-engine (private).
@@ -51,8 +56,11 @@ GitHub: github.com/Ruthvik269/deepfake-engine (private).
 - Keep outputs plain and short; explain results in plain English with numbers and what they do and do not show.
 - The user asked that CLAUDE.md be updated only once, at the end (of a phase). This is the end-of-Phase-2 update; do not re-edit it after every step.
 - **Paper and integrity: see section 10.** Do not rewrite text to lower an AI-detector score or to disguise AI drafting.
-- **User decisions (Phase 2):** no lip-sync cue in Phase 3; the live webcam test stays hidden (risky: lighting, webcam quality);
-  the backup-laptop setup is postponed until a teammate's laptop is available.
+- **User decisions:** no lip-sync cue; no DF-Platter (licence route dropped; its tooling stays unused); the live webcam test stays
+  hidden (lighting and webcam quality make it risky on stage); multi-face mode stays hidden until after the demo; rehearsals are the team's own job.
+  The re-encoding study (WhatsApp-style recompression) was judged extra and deferred.
+- **Never `git add -A` with archives lying in the project root**: a 159 MB `code.zip` once made GitHub reject a push. `code.zip` is now ignored.
+- Git operations run on Windows, never through the linked Linux VM (it cannot delete git lock files).
 
 ## 3. User environment (facts, verified from their outputs)
 
@@ -81,7 +89,6 @@ GitHub: github.com/Ruthvik269/deepfake-engine (private).
 | `data\Celeb-DF-v2\...` | Celeb-DF v2; official test list 518 videos (178 real, 340 fake); list label column is 1 = real (labels in code come from folder names) |
 | `data\ubfc_small`, `data\ubfc_clean\subject{3,4,5}` | UBFC (5 subjects cached; 3 uncompressed for the compression study) |
 | `data\clip.mp4`, `data\download.mp4` | the user's webcam clip (real); a tiny 124x152 px clip from the internet believed to be fake (not verified) |
-| `data\DF-Platter\` | **(planned)** a balanced sample of DF-Platter c23 (see section 11) |
 
 Phase 1 counts (300 per type): c23 train 979, val 250, test 230 (46 real / 184 fake). **Phase 2 counts (full data):** test split with a usable face track
 135 real / 540 fake at c23 (675) and 134 / 534 at c40 (668); the engine validation scores 700 test videos per level (4 abstain). Training-set size of the
@@ -94,8 +101,13 @@ models), `ff\models\resnet18_{c23,c40}.pt` (Phase 2), `ff\foundation_probe_c23.c
 `cache\sbi\{real_train,real_val}.npz` (4,653 / 1,199 real crops with landmarks), `cache\sbi\models\resnet18_sbi.pt`, `cache\sbi\results_sbi.csv`;
 `cache\compression_study\...`. Logs: `logs\<step>.log`.
 
-Models (not in git): **`models\bundle`** = Phase 2 models (switched 9 Nov), `models\bundle_v2` (same), `models\bundle_v1` (Phase 1). Each has a `reference.json`
-with the numbers shown in the demo's reference panel. `samples\` (gitignored): 10 demo clips, `manifest.json`, `previews\` (browser copies), `rehearsal.txt`.
+Models: **`models\bundle` = bundle v3, EfficientNet-B0 (switched 16 Nov)**, `models\bundle_v3` (same), `models\bundle_v2` (ResNet-18, full data),
+`models\bundle_v1` (ResNet-18, Phase 1). Each has a `reference.json` with the numbers shown in the demo's reference panel. To switch back:
+`Remove-Item -Recurse models\bundle; Copy-Item -Recurse models\bundle_v2 models\bundle`, then rebuild the samples from `*_full.csv`. Note: the weights of
+bundle_v1/v2/v3 ARE committed to git (about 230 MB); only `models\bundle\*.pt` is ignored.
+**(Phase 3) cache:** `cache\baselines\` (EfficientNet-B0 seeds 0-2 at c23 and seed 0 at c40, ResNet-18 seeds 1-2, `compare_*.csv`, `efficientnet_b0_preds\finetune_preds_{c23,c40}.csv`,
+`*.ckpt` while a run is unfinished); `cache\external\{dfd_effb0,celebdf_effb0}.csv` (v3 engine results); `cache\splitscreen\` (100 side-by-side composites, singles, results);
+`reports\{metrics.csv,reliability.svg,reliability_bins.csv,compare_bundles.csv}`. Free disk on C: about 40 GB (16 Nov). `samples\` (gitignored): 10 demo clips, `manifest.json`, `previews\` (browser copies), `rehearsal.txt`.
 
 ## 5. Repo layout
 
@@ -110,21 +122,33 @@ Root: `README.md`, `CLAUDE.md`, **`DEMO.md`** (demo running order, Q&A, troubles
   writes a fingerprint-named on-disk crop file and returns a read-only memmap), `learning_curve.py`, `generalization.py` (+ `score_sets`), `augment.py`, `ext_crops.py`,
   **`foundation_probe.py`** (frozen ResNet-50 / ViT-B/16 / CLIP ViT-B/16 / DINOv2-S + logistic regression), **`sbi.py`** (self-blended images: `make_sbi`, `SBISource`,
   `ConcatSource`, `validation_set`), `routing.py`, `fusion.py`, `feature_analysis.py`, and the Phase 1 helpers.
-- `bundle.py`, `bundle_builder.py`, `engine.py` (`Engine.analyze(path, with_pulse, explain)`; `_model(level)` shared by scoring and heatmaps), **`explain.py`** (Grad-CAM),
+- `bundle.py` (`Bundle.arch`: the network the weights belong to; bundles without the field are ResNet-18), `bundle_builder.py` (`build_bundle(..., arch, preds_dir, weights)`),
+  `engine.py` (`Engine.analyze(path, with_pulse, explain)`; **(Phase 3)** `Engine.analyze_faces(path, explain, max_faces)`; `_model(level)` builds the bundle's network with
+  `build_classifier`), **`explain.py`** (Grad-CAM at `cam_layer(model)`: ResNet `layer4[-1]`, EfficientNet `features[-1]`),
+  **(Phase 3)** `metrics.py` (EER, class-balanced calibration error, reliability SVG), `preprocess/multiface.py` (`MultiFaceLandmarks`: whole frame + overlapping tiles +
+  zoomed second chance; `associate`, `extract_face_tracks`), `splitscreen.py`, `training/baseline.py`; `training/finetune.py` also has `build_classifier(arch)`
+  (resnet18, resnet50, efficientnet_b0) and `fine_tune(..., arch, checkpoint)` (saves the full training state after every epoch, resumes after the last finished one;
+  checkpoints are read onto the CPU).
   **`demo_support.py`** (reference numbers, sample listing, safe sample paths, browser previews, webcam conversion), **`dfplatter.py`** (scanner, attributes, breakdown, citation),
   `validation.py`, `external.py`, `operating.py`, `bands.py`, `recalibrate.py`, `compression_study.py`, `tracker_diagnosis.py`.
 
 `api/app.py` + `api/static/index.html`: FastAPI demo. Routes: `/` page, `/health`, `/analyze` (upload; `pulse`, `explain`, `webcam`), `/analyze_sample` (`name`, `pulse`, `explain`),
-`/api/samples`, `/sample/{name}` (serves the browser preview if present), `/api/reference`. `DEMO_WARMUP=1` loads models at start-up. The page loads nothing from the
+`/api/samples`, `/sample/{name}` (serves the browser preview if present), `/api/reference`. **(Phase 3)** `faces=true` on `/analyze` and `/analyze_sample`
+returns one result per person; the "check every person" box is hidden unless the page is opened as `/?faces`. `DEMO_WARMUP=1` loads models at start-up. The page loads nothing from the
 internet. The webcam card is hidden unless the page is opened as `/?webcam`.
 
 `scripts/` (project root, venv active): Phase 1 tools (see the cheat-sheet) plus **(Phase 2)** `foundation_probe.py`, `prepare_real_faces.py`, `train_sbi.py`
 (`--with-ff`), `check_demo.py` (`--smoke`), `run_demo.ps1` (`-Smoke`, `-Port`), `make_sample_set.py` (`--celebdf --dfd --verify`), `dfplatter_extract.py`
 (`--plan-only`, `--password`), `evaluate_external.py --dfplatter`, `retrain_all.py --full` (11 steps; `--from-step N`; the resume hint keeps `--full`; child output streams live).
+**(Phase 3)** `eval_metrics.py` (`--cache <preds dir>`), `baseline_compare.py` (`--arch`, `--seed`, `--summary`, `--retrain`; ResNet-18 seed 0 is refused, it is the project model),
+`build_bundle.py --arch efficientnet_b0 --weights-dir cache/baselines --out models/bundle_v3` (refuses `models/bundle`), `retrain_all.py --arch efficientnet_b0` (7 steps: both levels,
+bundle v3, engine validation at c23/c40, both external sets), `compare_bundles.py`, `validate_engine.py --offline-preds`, `splitscreen_test.py`, `pack_demo.py` (`--zip`, `--no-samples`),
+`setup_demo.ps1` (copied into the pack; uv venv, GPU or CPU PyTorch, pinned packages, readiness check).
 
 `tests/`: one file per module (Phase 2 added `test_foundation_probe`, `test_sbi`, `test_demo_support`, `test_explain`, `test_dfplatter`, more in `test_api`,
-`test_finetune_helpers`, `test_retrain_all`). Assistant's sandbox (no torch): 153 passed, 2 skipped. On the user's machine nothing is skipped
-(torch, ffmpeg and the cascade file are present); last full run before the latest additions: 139 passed.
+`test_finetune_helpers`, `test_retrain_all`; Phase 3 added `test_metrics`, `test_multiface`, `test_engine_multiface`, `test_splitscreen`, `test_pack_demo`,
+`test_baseline`, `test_checkpoint`, `test_arch_bundle`). Assistant's sandbox with torch (16 Nov): 194 passed, 1 skipped, plus later checkpoint tests. On the user's machine nothing is
+skipped; a few tests only fail on Windows when written carelessly (paths, memory-mapped files, MediaPipe shutdown): see section 9.
 
 ## 6. How the engine works (current behavior)
 
@@ -220,16 +244,41 @@ Headline: tripling the data improved in-domain detection clearly and did not hel
 09 own webcam clip low; 10 tiny internet clip middle (readings disagree; reduced reliability).
 
 
+**(Phase 3) Equal-error rate and calibration, ResNet-18 v2** (`eval_metrics.py`; class-balanced ECE, because FF++ test has 4 fakes per real video): FF++ c23 test EER 4.4% (2.9-6.5),
+ECE 0.014; c40 EER 18.5%, ECE 0.056; DeepFakeDetection EER 22.5%, ECE 0.150; Celeb-DF EER 37.9%, ECE 0.181 (scores overconfident off-domain: the Celeb-DF reliability curve is nearly flat).
+
+**(Phase 3) Baseline, same full-data crops and recipe, raw model scores (AUC; three training runs each, mean and range):**
+ResNet-18 FF++ c23 test 0.987 (0.985-0.988), DeepFakeDetection 0.857 (0.839-0.867), Celeb-DF 0.656 (0.648-0.670);
+EfficientNet-B0 0.991 (0.989-0.993), 0.911 (0.885-0.938), 0.729 (0.700-0.754). On both unseen sets EfficientNet's worst run beats ResNet-18's best (one-sided permutation p = 0.05,
+the minimum for 3 vs 3). EfficientNet-B0 has 4.0 M parameters against 11.2 M. At c40 (seed 0): val 0.928, test 0.916 (ResNet-18 0.930, 0.900).
+Training time on the RTX 3050: ResNet-18 about 20 min per epoch, EfficientNet-B0 somewhat longer; 6 epochs each.
+
+**(Phase 3) Engine-level comparison, same videos, v2 (ResNet-18) against v3 (EfficientNet-B0)** (`compare_bundles.py`; decision rule fixed before the run: better on both external sets
+and no worse than about 0.01 in-domain): FF++ c23 0.985 vs **0.989** (catches 90% vs 94%, flags 2% vs 3%); c40 0.897 vs **0.914** (catches 74% vs 87%, flags 13% vs 21%: the
+validation-chosen threshold is more aggressive); DeepFakeDetection 0.867 vs **0.938 (0.911-0.963)**, EER 22.5% vs 13.5%, ECE 0.150 vs 0.050; Celeb-DF 0.658 vs **0.738 (0.693-0.782)**,
+EER 37.9% vs 32.9%, ECE 0.181 vs 0.105, real videos flagged 34% vs 24%. Rule met: **switched to v3**. v3 engine vs offline: rank correlation 0.987 (c23), 0.991 (c40).
+DeepFakeDetection with v3: faces found directly 0.982, by the fallback 0.880 (ResNet-18 0.953 / 0.757).
+**Operating points, v3** (fakes caught at 5 / 10 / 20 / 30% false alarms): FF++ c23 test 97 / 99 / 99 / 99%; c40 test 68 / 73 / 87 / 91%; DeepFakeDetection 71 / 82 / 90 / 92%;
+Celeb-DF 18 / 36 / 55 / 65%. **Bands, v3 (high / middle / low):** FF++ test real 1 / 7 / 92%, fake 91 / 8 / 1%; DeepFakeDetection real 6 / 37 / 57, fake 71 / 24 / 4; Celeb-DF real 13 / 56 / 31,
+fake 41 / 51 / 9. **EER and calibration, v3:** FF++ c23 3.7%, ECE 0.024; c40 17.2%, 0.026; DeepFakeDetection 13.5%, 0.050; Celeb-DF 32.9%, 0.105.
+**Rehearsal list, v3:** same story as v2 (01 real low; 02 fake high, unfamiliar; 03 fake middle, reduced; 04 real **high (false alarm)**, reduced; 05 DFD fake high; 06 abstains; 07 real low;
+08 fake high; 09 own clip low; 10 tiny clip middle 0.31, reduced). DeepFakeDetection clips about 5 s, others under 2 s.
+
+**(Phase 3) Multi-face, side-by-side test** (FF++ test videos side by side, re-encoded 480 px, H.264 CRF 23; 40 real+fake, 60 real+real; ResNet-18 v2): with the tiled finder both people
+were judged in 100% (13% before tiling: MediaPipe misses small faces in very wide frames); the fake person was the most suspicious in 95% of 40; per-face AUC 0.918 side by side vs 0.934 alone;
+flagged: real+fake 52%, real+real 2% of 60, single real videos 5% of 139, the same fakes alone 60%. Re-encoding itself costs a lot (single-video AUC about 0.92 instead of 0.99; fakes caught
+Deepfakes 80%, FaceSwap 60%, Face2Face 40%, NeuralTextures 30%): the deferred re-encoding study would measure this properly.
+
 ## 8. Status against the original plan
 
 Done: data pipeline with grouped splits and leak controls; pulse validated on clean video and characterised under compression; frequency, spatial (fine-tuned) and quality cues; calibrated, banded,
-abstaining engine; web demo for a live offline presentation; external evaluator with breakdowns (DeepFakeDetection, Celeb-DF, DF-Platter tooling); learning curve, seeds, augmentation test; compression
-study; tracker diagnosis and fix; **(Phase 2)** full FaceForensics++ training; frozen-feature and self-blended-image generalisation tests; Grad-CAM heatmaps; cross-dataset numbers in the demo; tests; README;
-IEEE-format paper draft (Phase 1 content).
+abstaining engine; web demo for a live offline presentation; external evaluator with breakdowns; learning curve, seeds, augmentation test; compression study; tracker diagnosis and fix;
+**(Phase 2)** full FaceForensics++ training; frozen-feature and self-blended-image tests; Grad-CAM heatmaps; cross-dataset numbers in the demo; **(Phase 3)** EER and calibration error;
+EfficientNet-B0 baseline with three seeds per network; engine-level comparison and switch to EfficientNet-B0; multi-face analysis with a known-answer test; training checkpoints;
+backup-laptop kit (tested READY on a teammate's laptop); paper submitted to ICAAIC 2027.
 Tried, negative: quality-aware fusion and routing; degraded-crop training; pulse as a detector on compressed video; frozen foundation features; self-blended images (simplified); more data for cross-dataset.
-Partly: quality estimator (no motion or lighting); cross-dataset (DeepFakeDetection, Celeb-DF; DF-Platter tooling ready, data pending; DFDC and FakeAVCeleb not done).
-Not done: behavior cues (blink, gaze, pose jitter), learned pulse-map CNN, EER and calibration error, skin-tone analysis (DF-Platter has Fitzpatrick annotations), EfficientNet or other
-published-baseline comparison, multi-face videos. **Lip-sync: dropped by the user's decision.**
+Dropped by the user: lip-sync cue; DF-Platter (Indian faces; tooling built, unused); live webcam on stage (built, hidden).
+Not done: behavior cues (blink, gaze, pose jitter), learned pulse-map CNN, re-encoding study, DFDC/FakeAVCeleb, skin-tone analysis, CLIP probe, `train_sbi.py --with-ff`.
 
 ## 9. Gotchas and lessons (so they are not rediscovered)
 
@@ -261,18 +310,24 @@ published-baseline comparison, multi-face videos. **Lip-sync: dropped by the use
 - **(Phase 2) Changing the models changes the demo**: after a bundle switch, rebuild the samples from the new external CSVs (`make_sample_set.py --celebdf ..._full.csv --dfd ..._full.csv --verify`),
   update `reference.json` and `DEMO.md`.
 - **(Phase 2) Installing packages into the demo venv is a risk** (for example `open_clip_torch` could change torch/torchvision). Use a separate venv for experiments; keep a `pip freeze` backup.
-
+- **(Phase 3) Checkpoints must be read onto the CPU.** Reading one onto the GPU also moves the saved random-number state there and `torch.set_rng_state` fails ("RNG state must be a
+  torch.ByteTensor"). The CPU-only sandbox could not show it; a test now checks `map_location="cpu"`.
+- **(Phase 3) Training without checkpoints lost a finished 6-epoch run** when Windows restarted between the last epoch and the final save. Every training script now checkpoints each epoch
+  and writes weights through a `.partial` file. Pause Windows Update before overnight runs.
+- **(Phase 3) MediaPipe can hang at interpreter exit** if a `FaceROIExtractor` is left to garbage collection; use `close()` or a `with` block in tests and scripts.
+- **(Phase 3) Windows paths in tests**: compare with `Path(p).as_posix()`, never by replacing backslashes in a pattern.
+- **(Phase 3) MediaPipe misses small faces in very wide frames** (two videos side by side): `MultiFaceLandmarks` adds overlapping square tiles and a zoomed second chance.
+- **(Phase 3) The assistant's sandbox is reset from time to time**: it rebuilds from the user's code (or reads the linked project folder) and the delivered `update-*.zip` files.
+- **(Phase 3) A setup run inside an activated `.venv` cannot replace that `.venv`**: run `deactivate` first, or set `UV_VENV_CLEAR=1`.
 
 ## 10. Paper, integrity and deck
 
 **Paper.** Title: "Pulse, Frequency and Spatial Cues for Face-Video Deepfake Detection Under Compression and Dataset Shift: A Controlled Evaluation". Authors in order: Prof. Raksha R (raksha@jssstuniv.in),
-Raksha B R, Rachamadugu Sai Ruthvik, Simran Srinath, Jai Shashidhar Prasad. Two-column IEEE conference style, 6 pages, 4 figures, 10 tables (IX: data scaling on external sets; X: three seeds and
-degraded crops), 24 references. **The authors' own Word file is now the master** (latest uploaded: `Deepfake_Detection_IEEE_Paper_12ca0c.docx`, 9 Nov); the old docx-js build script is obsolete.
-The authors replaced all yellow notes with their own sentences; the assistant verified every number against the results (all match) and the file structure (valid, no tracked changes).
-Open items: (1) the tracker clause in the Celeb-DF paragraph reverses cause and effect ("video-mode tracking ... which probably disturbed the fallback's zoomed re-run": it was the re-run that
-disturbed the tracker) unless fixed since; (2) code URL placeholder; (3) reference [20] Platt year (1999 vs 2000); (4) the paper reports Phase 1 results only. References verified by search: [3], [4], [5],
-[6] (FakeCatcher is IEEE TPAMI 2020), [8]-[13], [15], [21]; the others are standard and believed correct.
-
+Raksha B R, Rachamadugu Sai Ruthvik, Simran Srinath, Jai Shashidhar Prasad. **Submitted to ICAAIC 2027 (icaaic.com, 9 Nov 2026)** as `Deepfake_Detection_submission_FINAL.docx/.pdf`: ICAAIC format
+(Times New Roman 10 pt, two columns, 0.75" margins with 1" top on page 1, no headers, footers or page numbers), 6 pages, 3,135 body words (limit 3,500), 143-word abstract (limit 150), 5 keywords,
+**Chicago author-date references** (24), 8 tables. It reports **Phase 1 results only**: the fusion section, the full-data and generalisation sections and their tables were cut to meet the deadline.
+Fixes applied before submission: reversed tracker clause, broken characters, limitation (8) wording, FakeTransformer qualifier, code-availability placeholder removed. Earlier drafts
+(`Deepfake_Detection_IEEE_Paper_phase2`, yellow notes, numbered references) are obsolete. If accepted, the camera-ready version can add Phase 2-3 results within the word limit.
 **Turnitin:** earlier draft similarity 3%, AI writing 20%; a later version showed "*%" (below Turnitin's 20% display threshold; exact value hidden). **Integrity:** the authors said disclosure of AI
 use is not allowed; the assistant declined to rewrite text to lower an AI-detector score or to disguise AI drafting. It adds tables, figures, numbers and fact notes, verifies the authors' text,
 and leaves new prose to the authors. Keep to this.
@@ -281,31 +336,22 @@ and leaves new prose to the authors. Keep to this.
 
 ## 11. PENDING WORK (priority order)
 
-P0 (before the demo)
-1. **Paper, Phase 2 additions**: tables for full-data training (old vs new on the same split), the generalisation attempts (frozen features, self-blended images) and the Phase 2 operating
-   points; fact notes for the authors to write the prose; fix the open items in section 10. Work on the authors' latest docx.
-2. **Demo:** two full rehearsals with `DEMO.md` (team roles, a teammate as the panel), one airplane-mode run, a backup screen recording, feature freeze three days before the date,
-   `python scripts/check_demo.py --smoke` on the morning.
-3. **Backup laptop** (when a teammate's laptop is available): one-command setup script (venv, pinned packages, copy `models\`, `samples\`, check).
-4. **DF-Platter (IIT Jodhpur, Indian subjects):** licence agreement signed by the registrar, emailed to databases@iab-rubric.org, subject "License agreement for DF Platter"; password pending.
-   Then download only `c23.zip` (verify MD5 55e1b1147fb3c014164f83c6194ab1b6), `python scripts/dfplatter_extract.py --zip <path>\c23.zip --plan-only`, extract with `--password`,
-   `python scripts/evaluate_external.py --name dfplatter --dfplatter data\DF-Platter\<top folder>`. Skin-tone breakdown needs the annotation file (format unknown). Licence: non-commercial
-   research, same-institution colleagues only, no redistribution, cite the paper.
+Before the demo (feature freeze: bug fixes only)
+1. **Refresh the backup laptop with the v3 pack**: `python scripts/pack_demo.py --zip`, copy to the pendrive, extract over `C:\deepfake-demo` on the teammate's laptop, run `setup_demo.ps1`.
+2. Rehearsals (team's own), a backup screen recording, `python scripts/check_demo.py --smoke` on the morning of the demo. Demo date not fixed yet.
+3. Paper: the submitted version is final unless ICAAIC accepts it; then a camera-ready version with Phase 2-3 results (EfficientNet, full data, EER) within 3,500 words.
+4. The seminar deck is out of date if slides are needed.
 
-P1 (Phase 3, after the demo)
-5. Multi-face videos (one score per face): unlocks DF-Platter Sets B and C (celebrity-target multi-face fakes) and real-world group videos.
-6. EER and calibration error with a reliability diagram; an EfficientNet-B0 or Xception baseline under the same splits; DF-Platter as training data; DFDC.
-7. Optional: the live webcam test (hidden; needs rehearsal on many faces and lighting conditions); `train_sbi.py --with-ff`; the CLIP probe in a separate venv.
-
-P2
-8. Behavior cues, temporal models, learned pulse map; packaging (Dockerfile, CI, ONNX export). **Not lip-sync** (user decision).
+After the demo (optional)
+5. Re-encoding study (WhatsApp-style recompression: 720/480/360 px, CRF 23/28); multi-face on real group videos; show multi-face in the demo.
+6. Repository tidy-up: model weights of bundle_v1/v2/v3 are committed (about 230 MB); move them out of git (Git LFS or a release asset).
+7. Behavior cues, temporal models, DFDC; packaging (Dockerfile, CI). **Not lip-sync, not DF-Platter** (user decisions).
 
 ## 12. FIRST ACTIONS
 
 1. Read this file, inspect the repo (`git status`, `git log -5`) and compare with section 5; report differences.
-2. Check that the FF++ videos are real files (`(Get-ChildItem data\FaceForensics -Recurse -Filter *.mp4 | Where-Object { $_.Length -lt 1024 }).Count` should be 0), then run `python -m pytest -q`.
-3. `python scripts/check_demo.py --smoke` (should say READY) and start the demo with `.\scripts\run_demo.ps1`.
-4. Ask the user what is next. Before the demo: items 1-4 of section 11; nothing that destabilises the demo near the date.
+2. `python -m pytest -q` (all should pass on the user's machine), `python scripts/check_demo.py --smoke` (READY; network efficientnet_b0), start the demo with `.\scripts\run_demo.ps1`.
+3. Ask the user what is next. Nothing that destabilises the demo before its date.
 
 ## 13. Command cheat-sheet (PowerShell, project root, venv active)
 
@@ -314,14 +360,17 @@ P2
 python -m pytest -q
 .\scripts\run_demo.ps1 [-Smoke] [-Port 8001]                        # readiness check, model warm-up, opens the browser; offline
 python scripts/check_demo.py [--smoke]
-python scripts/make_sample_set.py --celebdf cache/external/celebdf_full.csv --dfd cache/external/dfd_full.csv --verify
+python scripts/make_sample_set.py --celebdf cache/external/celebdf_effb0.csv --dfd cache/external/dfd_effb0.csv --verify     # v3 (use *_full.csv for v2)
+python scripts/eval_metrics.py --cache cache/baselines/efficientnet_b0_preds --ext DeepFakeDetection=cache/external/dfd_effb0.csv --ext Celeb-DF=cache/external/celebdf_effb0.csv
+python scripts/baseline_compare.py --arch efficientnet_b0 [--seed N] [--compression c40] ; python scripts/baseline_compare.py --summary
+python scripts/retrain_all.py --arch efficientnet_b0 [--from-step N]  # bundle v3 + engine validation + external sets ; then python scripts/compare_bundles.py
+python scripts/splitscreen_test.py [--smoke] [--n-control 60]          # multi-face known-answer test
+python scripts/pack_demo.py --zip [--no-samples]                       # backup-laptop pack (samples only to teammates, never online)
 python scripts/retrain_all.py --full [--from-step N] [--dry-run]      # full-data retrain into models\bundle_v2; scores old and new on the same split
-python scripts/operating_points.py --ext dfd=cache/external/dfd_full.csv --ext celebdf=cache/external/celebdf_full.csv
-python scripts/band_report.py --ext dfd=cache/external/dfd_full.csv --ext celebdf=cache/external/celebdf_full.csv
+python scripts/operating_points.py --cache cache/baselines/efficientnet_b0_preds --ext dfd=cache/external/dfd_effb0.csv --ext celebdf=cache/external/celebdf_effb0.csv
+python scripts/band_report.py --ext dfd=cache/external/dfd_effb0.csv --ext celebdf=cache/external/celebdf_effb0.csv
 python scripts/evaluate_external.py --name dfd_full --real data\DFD\original_sequences --fake data\DFD\manipulated_sequences
 python scripts/evaluate_external.py --name celebdf_full --list data\Celeb-DF-v2\List_of_testing_videos.txt
-python scripts/evaluate_external.py --name dfplatter --dfplatter data\DF-Platter\c23 --limit 200
-python scripts/dfplatter_extract.py --zip <path>\c23.zip --plan-only
 python scripts/foundation_probe.py --external celebdf_img dfd_img [--backbones resnet50 vit_b16 dinov2_s]
 python scripts/prepare_real_faces.py ; python scripts/train_sbi.py --external celebdf_img dfd_img [--with-ff --name sbi_ff]
 python scripts/cache_external_crops.py --name celebdf_img --list data\Celeb-DF-v2\List_of_testing_videos.txt
